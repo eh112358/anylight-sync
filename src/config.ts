@@ -76,7 +76,7 @@ export function loadConfig(): Config {
     },
     listSyncPairs: parseListSyncPairs(requireEnv('LIST_SYNC_PAIRS')),
     syncIntervalMs: parseInt(process.env['SYNC_INTERVAL_MS'] ?? '60000', 10),
-    timezone: process.env['TIMEZONE'] ?? 'America/New_York',
+    timezone: process.env['TIMEZONE'] ?? 'America/Chicago',
     logLevel: process.env['LOG_LEVEL'] ?? 'info',
     stateDbPath: process.env['STATE_DB_PATH'] ?? '/data/sync-state.db',
   };

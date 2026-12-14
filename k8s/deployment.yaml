@@ -55,7 +55,7 @@ spec:
             - name: LIST_SYNC_PAIRS
               value: "Grocery List=Grocery List"
             - name: TIMEZONE
-              value: "America/New_York"
+              value: "America/Chicago"
             - name: LOG_LEVEL
               value: "info"
             - name: STATE_DB_PATH
