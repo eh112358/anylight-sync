@@ -1,6 +1,9 @@
-# Build stage: compile TypeScript to JavaScript
+# Build stage: compile TypeScript and native deps (better-sqlite3) for Alpine/musl
 FROM node:20-alpine AS builder
 WORKDIR /app
+
+# better-sqlite3 needs a native compile on Alpine (no matching prebuild for musl)
+RUN apk add --no-cache python3 make g++
 
 COPY package*.json ./
 RUN npm install
@@ -9,7 +12,10 @@ COPY tsconfig.json ./
 COPY src/ ./src/
 RUN npm run build
 
-# Runtime stage: only include what's needed to run
+# Drop devDependencies so the runtime image stays lean
+RUN npm prune --omit=dev
+
+# Runtime stage: copy compiled JS + already-built native modules (no toolchain needed)
 FROM node:20-alpine AS runtime
 WORKDIR /app
 
@@ -17,12 +23,10 @@ WORKDIR /app
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 
 COPY package*.json ./
-# Only install production dependencies (no TypeScript compiler, no dev tools)
-RUN npm install --only=production
-
+COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 
-# The SQLite database lives here — mount a persistent volume at this path in k8s
+# The SQLite database + liveness heartbeat live here — mount a PVC at /data in k8s
 RUN mkdir -p /data && chown appuser:appgroup /data
 
 USER appuser
