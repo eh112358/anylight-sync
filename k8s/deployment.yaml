@@ -78,14 +78,15 @@ spec:
               cpu: "200m"
               memory: "256Mi"
 
-          # There's no HTTP server, so we use a process check for liveness
+          # Heartbeat file written after reconcile and each successful poll cycle.
+          # Fails if the sync loop has not completed in ~5 minutes (stuck / hung).
           livenessProbe:
             exec:
               command:
                 - node
                 - -e
-                - "process.exit(0)"
-            initialDelaySeconds: 30
+                - "const fs=require('fs');const p='/data/last-successful-poll';try{process.exit(Date.now()-fs.statSync(p).mtimeMs<5*60*1000?0:1)}catch{process.exit(1)}"
+            initialDelaySeconds: 60
             periodSeconds: 60
             failureThreshold: 3
 

@@ -14,7 +14,7 @@
 import type { AnyListClient } from '../anylist/client.js';
 import type { ListSyncPair } from '../config.js';
 import type { SkylightClient } from '../skylight/client.js';
-import { addItem, deleteItem, getListWithItems } from '../skylight/endpoints/lists.js';
+import { addItem, deleteItem, getListWithItems, updateItem } from '../skylight/endpoints/lists.js';
 import { findOrCreateSkylightList } from './lists.js';
 import { logger } from '../utils/logger.js';
 import type { StateStore } from './state.js';
@@ -52,13 +52,14 @@ export async function reconcileOnStartup(
     }
 
     const { items: skylightItems } = await getListWithItems(skylightClient, skylightListId);
+    const skylightById = new Map(skylightItems.map((i) => [i.id, i]));
 
     // Find which items are already tracked in state for this list
     const allStateItems = state.getAllListItems();
-    const knownAnylistIds = new Set(
+    const knownByAnylistId = new Map(
       allStateItems
         .filter((r) => r.anylistListId === anylistList.identifier)
-        .map((r) => r.anylistItemId)
+        .map((r) => [r.anylistItemId, r])
     );
     const knownSkylightIds = new Set(
       allStateItems
@@ -74,21 +75,69 @@ export async function reconcileOnStartup(
         .map((i) => [i.attributes.label.toLowerCase().trim(), i])
     );
 
-    // --- Pass 1: For each AnyList item, match to an existing Skylight item or create one ---
+    // --- Pass 1: For each AnyList item, align paired items or match/create ---
     for (const anylistItem of anylistList.items) {
-      if (knownAnylistIds.has(anylistItem.identifier)) {
-        continue; // already tracked — nothing to do
-      }
-
       const label = anylistItem.quantity
         ? `${anylistItem.quantity} ${anylistItem.name}`
         : anylistItem.name;
       const status = anylistItem.checked ? 'completed' : 'pending';
+
+      const known = knownByAnylistId.get(anylistItem.identifier);
+      if (known) {
+        // Already paired — force label/status alignment (AnyList wins).
+        // Previously we skipped these and left status drift until a later poll.
+        const skylightItem = skylightById.get(known.skylightItemId);
+        const liveLabel = skylightItem?.attributes.label ?? known.label;
+        const liveStatus = skylightItem?.attributes.status ?? known.status;
+        const labelChanged = liveLabel !== label || known.label !== label;
+        const statusChanged = liveStatus !== status || known.status !== status;
+
+        if (labelChanged || statusChanged) {
+          logger.info('Aligning paired item to AnyList during reconcile', {
+            label,
+            labelChanged,
+            statusChanged,
+          });
+          await updateItem(skylightClient, skylightListId, known.skylightItemId, {
+            ...(labelChanged ? { label } : {}),
+            ...(statusChanged ? { status } : {}),
+          });
+        }
+
+        state.upsertListItem({
+          anylistItemId: anylistItem.identifier,
+          skylightItemId: known.skylightItemId,
+          anylistListId: anylistList.identifier,
+          skylightListId,
+          label,
+          status,
+          syncedAt: Date.now(),
+          lastWriteSource: 'anylist',
+        });
+        continue;
+      }
+
       const matchedSkylightItem = unknownSkylightByLabel.get(label.toLowerCase().trim());
 
       if (matchedSkylightItem) {
-        // Same item already exists on both sides — record the pairing, don't duplicate it
-        logger.info('Matched existing item between AnyList and Skylight', { label });
+        // Same item already exists on both sides — record the pairing, don't duplicate it.
+        // Also align status/label so a fresh pairing is not left drifted.
+        const matchedStatus = matchedSkylightItem.attributes.status;
+        const matchedLabel = matchedSkylightItem.attributes.label;
+        if (matchedStatus !== status || matchedLabel !== label) {
+          logger.info('Matched existing item — aligning to AnyList', {
+            label,
+            statusChanged: matchedStatus !== status,
+            labelChanged: matchedLabel !== label,
+          });
+          await updateItem(skylightClient, skylightListId, matchedSkylightItem.id, {
+            ...(matchedLabel !== label ? { label } : {}),
+            ...(matchedStatus !== status ? { status } : {}),
+          });
+        } else {
+          logger.info('Matched existing item between AnyList and Skylight', { label });
+        }
+
         state.upsertListItem({
           anylistItemId: anylistItem.identifier,
           skylightItemId: matchedSkylightItem.id,
@@ -104,6 +153,11 @@ export async function reconcileOnStartup(
         // Item only exists in AnyList — create it in Skylight
         logger.info('Item in AnyList but not Skylight — creating in Skylight', { label });
         const skylightItem = await addItem(skylightClient, skylightListId, label);
+        if (status === 'completed') {
+          await updateItem(skylightClient, skylightListId, skylightItem.id, {
+            status: 'completed',
+          });
+        }
         state.upsertListItem({
           anylistItemId: anylistItem.identifier,
           skylightItemId: skylightItem.id,
