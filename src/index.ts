@@ -20,6 +20,7 @@
 //   when a change is detected. When it drops (frequently), the scheduled
 //   poll loop catches changes within SYNC_INTERVAL_MS.
 
+import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { loadConfig } from './config.js';
 import { AnyListClient } from './anylist/client.js';
@@ -32,10 +33,25 @@ import { syncMeals } from './sync/meals.js';
 import { loadDotEnv } from './utils/dotenv.js';
 import { logger } from './utils/logger.js';
 
+/** Heartbeat filename used by the k8s liveness probe to detect a hung sync loop. */
+const HEARTBEAT_FILENAME = 'last-successful-poll';
+
+function touchHeartbeat(heartbeatPath: string): void {
+  try {
+    writeFileSync(heartbeatPath, `${Date.now()}\n`);
+  } catch (error) {
+    logger.warn('Could not write liveness heartbeat', {
+      path: heartbeatPath,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 async function main(): Promise<void> {
   loadDotEnv();
   const config = loadConfig();
   const dataDir = path.dirname(config.stateDbPath);
+  const heartbeatPath = path.join(dataDir, HEARTBEAT_FILENAME);
 
   // --- Initialize state database ---
   const state = new StateStore(config.stateDbPath);
@@ -77,51 +93,69 @@ async function main(): Promise<void> {
     config.listSyncPairs
   );
 
+  // Mark healthy once reconcile finishes so the probe can succeed before the first poll.
+  touchHeartbeat(heartbeatPath);
+
   // --- Poll cycle ---
   // Syncs all configured list pairs. Called on a schedule and also immediately
   // when the AnyList WebSocket fires a change event.
   //
-  // Guard flag prevents overlapping poll cycles if one takes longer than the interval.
+  // Guard flag prevents overlapping poll cycles. If a trigger arrives while a
+  // cycle is running, schedule one trailing poll so rapid AnyList changes are
+  // not stuck until the next interval.
   let pollRunning = false;
+  let pollPending = false;
 
   async function runPollCycle(): Promise<void> {
     if (pollRunning) {
-      logger.debug('Poll cycle already running — skipping this trigger');
+      pollPending = true;
+      logger.debug('Poll cycle already running — scheduling trailing poll');
       return;
     }
     pollRunning = true;
 
-    logger.info('Running poll cycle');
-
     try {
-      for (const pair of config.listSyncPairs) {
-        const skylightListId = skylightListIds.get(pair.anylistName);
-        if (!skylightListId) {
-          logger.warn('No Skylight list ID for pair — skipping', {
-            anylistList: pair.anylistName,
-          });
-          continue;
+      do {
+        pollPending = false;
+        logger.info('Running poll cycle');
+
+        for (const pair of config.listSyncPairs) {
+          const skylightListId = skylightListIds.get(pair.anylistName);
+          if (!skylightListId) {
+            logger.warn('No Skylight list ID for pair — skipping', {
+              anylistList: pair.anylistName,
+            });
+            continue;
+          }
+
+          try {
+            await syncListPair(pair, skylightListId, anylistClient, skylightClient, state);
+          } catch (error) {
+            logger.error('Error syncing list pair', {
+              anylistList: pair.anylistName,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
         }
 
         try {
-          await syncListPair(pair, skylightListId, anylistClient, skylightClient, state);
+          await syncMeals(anylistClient, skylightClient, state, config.timezone);
         } catch (error) {
-          logger.error('Error syncing list pair', {
-            anylistList: pair.anylistName,
+          logger.error('Error syncing meal plan', {
             error: error instanceof Error ? error.message : String(error),
           });
         }
-      }
 
-      try {
-        await syncMeals(anylistClient, skylightClient, state, config.timezone);
-      } catch (error) {
-        logger.error('Error syncing meal plan', {
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
+        touchHeartbeat(heartbeatPath);
+      } while (pollPending);
     } finally {
       pollRunning = false;
+    }
+
+    // Cover the race where a trigger arrived after the last while-check but
+    // before pollRunning was cleared.
+    if (pollPending) {
+      await runPollCycle();
     }
   }
 
