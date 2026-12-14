@@ -41,28 +41,6 @@ export interface SkylightListItemAttributes {
 export type SkylightList = JsonApiResource<SkylightListAttributes>;
 export type SkylightListItem = JsonApiResource<SkylightListItemAttributes>;
 
-// --- Skylight meal planning types ---
-
-export interface SkylightMealCategoryAttributes {
-  name: string; // e.g. "Breakfast", "Lunch", "Dinner", "Snack"
-}
-
-export interface SkylightRecipeAttributes {
-  summary: string;       // recipe name
-  description: string;   // full recipe text / ingredient list
-  meal_category_id: string;
-}
-
-export interface SkylightMealSittingAttributes {
-  date: string;          // YYYY-MM-DD
-  meal_time: string;     // category name, e.g. "Dinner"
-  meal_recipe_id: string | null;
-}
-
-export type SkylightMealCategory = JsonApiResource<SkylightMealCategoryAttributes>;
-export type SkylightRecipe = JsonApiResource<SkylightRecipeAttributes>;
-export type SkylightMealSitting = JsonApiResource<SkylightMealSittingAttributes>;
-
 // --- Convenience: a list with its items already resolved ---
 
 export interface SkylightListWithItems {

@@ -8,7 +8,7 @@
 const AnyList = require('anylist');
 
 import { logger } from '../utils/logger.js';
-import type { AnyListItem, AnyListList, AnyListMealEvent } from './types.js';
+import type { AnyListItem, AnyListList } from './types.js';
 
 export class AnyListClient {
   // The underlying anylist package instance — untyped because the package
@@ -76,13 +76,6 @@ export class AnyListClient {
     return normalizeList(raw);
   }
 
-  async getMealEvents(): Promise<AnyListMealEvent[]> {
-    this.assertConnected();
-    const rawEvents = await this.client.getMealPlanningCalendarEvents();
-    const events: unknown[] = rawEvents ?? [];
-    return events.map(normalizeMealEvent);
-  }
-
   // --- Writing data ---
 
   async addItem(
@@ -147,32 +140,6 @@ export class AnyListClient {
     logger.debug('Removed item from AnyList', { itemId });
   }
 
-  async addMealEvent(title: string, date: Date): Promise<AnyListMealEvent> {
-    this.assertConnected();
-
-    const event = this.client.createEvent({ title, date });
-    await event.save();
-
-    logger.debug('Added meal event to AnyList', { title, date });
-    return normalizeMealEvent(event);
-  }
-
-  async removeMealEvent(eventId: string): Promise<void> {
-    this.assertConnected();
-
-    // The package requires us to find the raw event object and delete it
-    const events = await this.client.getMealPlanningCalendarEvents();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const event = events?.find((e: any) => e.identifier === eventId);
-    if (!event) {
-      logger.warn('Meal event not found for removal — may have already been deleted', { eventId });
-      return;
-    }
-    await event.delete();
-
-    logger.debug('Removed meal event from AnyList', { eventId });
-  }
-
   // --- Internals ---
 
   private assertConnected(): void {
@@ -218,21 +185,5 @@ function normalizeList(raw: any): AnyListList {
     identifier: raw.identifier ?? '',
     name: raw.name ?? '',
     items: items.map(normalizeItem),
-  };
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function normalizeMealEvent(raw: any): AnyListMealEvent {
-  // AnyList meal events can store the meal name in different places depending on
-  // how the event was created:
-  //   - raw.title: set when the user types a freeform meal name
-  //   - raw.recipe?.name: set when the event is linked to a recipe from the recipe box
-  //   - raw.details: occasionally used as a fallback label
-  const title = raw.title || raw.recipe?.name || raw.details || '';
-
-  return {
-    identifier: raw.identifier ?? '',
-    title,
-    date: raw.date instanceof Date ? raw.date : new Date(raw.date),
   };
 }

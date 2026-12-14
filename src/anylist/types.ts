@@ -17,9 +17,3 @@ export interface AnyListList {
   name: string;
   items: AnyListItem[];
 }
-
-export interface AnyListMealEvent {
-  identifier: string;
-  title: string;
-  date: Date;
-}
