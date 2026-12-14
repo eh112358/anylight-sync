@@ -36,23 +36,6 @@ export interface ListItemRecord {
   lastWriteSource: 'anylist' | 'skylight';
 }
 
-export interface RecipeRecord {
-  id: number;
-  anylistEventId: string;
-  skylightRecipeId: string;
-  title: string;
-  syncedAt: number;
-}
-
-export interface MealSittingRecord {
-  id: number;
-  anylistEventId: string;
-  skylightSittingId: string;
-  date: string;            // YYYY-MM-DD
-  mealTime: string | null;
-  syncedAt: number;
-}
-
 export class StateStore {
   private db: Database.Database;
 
@@ -86,35 +69,6 @@ export class StateStore {
 
       CREATE UNIQUE INDEX IF NOT EXISTS idx_list_item_skylight
         ON list_item_map (skylight_item_id);
-
-      CREATE TABLE IF NOT EXISTS recipe_map (
-        id                  INTEGER PRIMARY KEY,
-        anylist_event_id    TEXT NOT NULL,
-        skylight_recipe_id  TEXT NOT NULL,
-        title               TEXT NOT NULL,
-        synced_at           INTEGER NOT NULL
-      );
-
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_recipe_anylist
-        ON recipe_map (anylist_event_id);
-
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_recipe_skylight
-        ON recipe_map (skylight_recipe_id);
-
-      CREATE TABLE IF NOT EXISTS meal_sitting_map (
-        id                   INTEGER PRIMARY KEY,
-        anylist_event_id     TEXT NOT NULL,
-        skylight_sitting_id  TEXT NOT NULL,
-        date                 TEXT NOT NULL,
-        meal_time            TEXT,
-        synced_at            INTEGER NOT NULL
-      );
-
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_sitting_anylist
-        ON meal_sitting_map (anylist_event_id);
-
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_sitting_skylight
-        ON meal_sitting_map (skylight_sitting_id);
     `);
 
     logger.debug('State database schema initialized');
@@ -205,110 +159,6 @@ export class StateStore {
     if (record.lastWriteSource !== 'anylist') return false;
     const ageMs = Date.now() - record.syncedAt;
     return ageMs < ECHO_WINDOW_MS;
-  }
-
-  // --- Recipe map ---
-
-  getAllRecipes(): RecipeRecord[] {
-    return this.db.prepare(`
-      SELECT
-        id,
-        anylist_event_id   AS anylistEventId,
-        skylight_recipe_id AS skylightRecipeId,
-        title,
-        synced_at          AS syncedAt
-      FROM recipe_map
-    `).all() as RecipeRecord[];
-  }
-
-  getRecipeByTitle(title: string): RecipeRecord | null {
-    return this.db.prepare(`
-      SELECT
-        id,
-        anylist_event_id   AS anylistEventId,
-        skylight_recipe_id AS skylightRecipeId,
-        title,
-        synced_at          AS syncedAt
-      FROM recipe_map
-      WHERE title = ?
-    `).get(title) as RecipeRecord | null;
-  }
-
-  getRecipeByAnylistId(anylistEventId: string): RecipeRecord | null {
-    return this.db.prepare(`
-      SELECT
-        id,
-        anylist_event_id   AS anylistEventId,
-        skylight_recipe_id AS skylightRecipeId,
-        title,
-        synced_at          AS syncedAt
-      FROM recipe_map
-      WHERE anylist_event_id = ?
-    `).get(anylistEventId) as RecipeRecord | null;
-  }
-
-  upsertRecipe(record: Omit<RecipeRecord, 'id'>): void {
-    this.db.prepare(`
-      INSERT INTO recipe_map
-        (anylist_event_id, skylight_recipe_id, title, synced_at)
-      VALUES
-        (@anylistEventId, @skylightRecipeId, @title, @syncedAt)
-      ON CONFLICT(anylist_event_id) DO UPDATE SET
-        skylight_recipe_id = excluded.skylight_recipe_id,
-        title              = excluded.title,
-        synced_at          = excluded.synced_at
-    `).run(record);
-  }
-
-  deleteRecipeByAnylistId(anylistEventId: string): void {
-    this.db.prepare('DELETE FROM recipe_map WHERE anylist_event_id = ?').run(anylistEventId);
-  }
-
-  // --- Meal sitting map ---
-
-  getAllMealSittings(): MealSittingRecord[] {
-    return this.db.prepare(`
-      SELECT
-        id,
-        anylist_event_id    AS anylistEventId,
-        skylight_sitting_id AS skylightSittingId,
-        date,
-        meal_time           AS mealTime,
-        synced_at           AS syncedAt
-      FROM meal_sitting_map
-    `).all() as MealSittingRecord[];
-  }
-
-  getMealSittingByAnylistId(anylistEventId: string): MealSittingRecord | null {
-    return this.db.prepare(`
-      SELECT
-        id,
-        anylist_event_id    AS anylistEventId,
-        skylight_sitting_id AS skylightSittingId,
-        date,
-        meal_time           AS mealTime,
-        synced_at           AS syncedAt
-      FROM meal_sitting_map
-      WHERE anylist_event_id = ?
-    `).get(anylistEventId) as MealSittingRecord | null;
-  }
-
-  upsertMealSitting(record: Omit<MealSittingRecord, 'id'>): void {
-    this.db.prepare(`
-      INSERT INTO meal_sitting_map
-        (anylist_event_id, skylight_sitting_id, date, meal_time, synced_at)
-      VALUES
-        (@anylistEventId, @skylightSittingId, @date, @mealTime, @syncedAt)
-      ON CONFLICT(anylist_event_id) DO UPDATE SET
-        skylight_sitting_id = excluded.skylight_sitting_id,
-        date                = excluded.date,
-        meal_time           = excluded.meal_time,
-        synced_at           = excluded.synced_at
-    `).run(record);
-  }
-
-  deleteMealSittingByAnylistId(anylistEventId: string): void {
-    this.db.prepare('DELETE FROM meal_sitting_map WHERE anylist_event_id = ?').run(anylistEventId);
   }
 
   close(): void {
