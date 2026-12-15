@@ -14,47 +14,39 @@ import type { AnyListMealEvent } from '../anylist/types.js';
 import type { SkylightClient } from '../skylight/client.js';
 import {
   createRecipe,
-  deleteRecipe,
   getAllRecipes,
   getMealCategories,
   getMealSittings,
   scheduleMeal,
   deleteMealSitting,
 } from '../skylight/endpoints/meals.js';
+import { addCalendarDays, anylistEventDate, calendarDateInTimezone } from '../utils/dates.js';
 import { logger } from '../utils/logger.js';
 import type { StateStore } from './state.js';
 
 // How many days before and after today to sync
 const SYNC_WINDOW_DAYS = 30;
 
-function getTodayString(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function addDays(dateStr: string, days: number): string {
-  const date = new Date(dateStr);
-  date.setUTCDate(date.getUTCDate() + days);
-  return date.toISOString().slice(0, 10);
-}
-
 function eventDateString(event: AnyListMealEvent): string {
-  return event.date.toISOString().slice(0, 10);
+  return anylistEventDate(event.date);
 }
 
 export async function syncMeals(
   anylistClient: AnyListClient,
   skylightClient: SkylightClient,
-  state: StateStore
+  state: StateStore,
+  timeZone: string
 ): Promise<void> {
-  const today = getTodayString();
-  const windowStart = addDays(today, -SYNC_WINDOW_DAYS);
-  const windowEnd = addDays(today, SYNC_WINDOW_DAYS);
+  const today = calendarDateInTimezone(new Date(), timeZone);
+  const windowStart = addCalendarDays(today, -SYNC_WINDOW_DAYS);
+  const windowEnd = addCalendarDays(today, SYNC_WINDOW_DAYS);
 
   logger.info('Syncing meal plan', { windowStart, windowEnd });
 
   // Fetch current state from both platforms
   const anylistEvents = await anylistClient.getMealEvents();
   const skylightSittings = await getMealSittings(skylightClient, windowStart, windowEnd);
+  logger.info('Fetched Skylight meal sittings', { count: skylightSittings.length });
   const skylightRecipes = await getAllRecipes(skylightClient);
   const mealCategories = await getMealCategories(skylightClient);
 
@@ -82,7 +74,9 @@ export async function syncMeals(
     state.getAllMealSittings().map((r) => [r.anylistEventId, r])
   );
   const recipesByTitle = new Map(
-    skylightRecipes.map((r) => [r.attributes.summary.toLowerCase(), r])
+    skylightRecipes
+      .filter((recipe) => recipe.attributes?.summary)
+      .map((recipe) => [recipe.attributes.summary.toLowerCase(), recipe])
   );
   const anylistEventIds = new Set(eventsInWindow.map((e) => e.identifier));
 
@@ -118,7 +112,7 @@ export async function syncMeals(
 
         // Delete the old sitting and create a new one at the new date
         try {
-          await deleteMealSitting(skylightClient, existing.skylightSittingId);
+          await deleteMealSitting(skylightClient, existing.skylightSittingId, existing.date);
         } catch (error) {
           logger.warn('Could not delete old meal sitting — may already be gone', {
             sittingId: existing.skylightSittingId,
@@ -126,15 +120,17 @@ export async function syncMeals(
           });
         }
 
-        // Find the recipe we already created for this event
-        const recipe = skylightRecipes.find((r) => r.id === existing.skylightSittingId);
-        const recipeId = recipe?.id ?? null;
+        // The stored skylight id on this row is a sitting id, not a recipe id.
+        const recipeFromTitle = recipesByTitle.get(event.title.toLowerCase());
+        const recipeFromState = state.getRecipeByAnylistId(event.identifier);
+        const recipeId = recipeFromTitle?.id ?? recipeFromState?.skylightRecipeId ?? null;
 
         const newSitting = await scheduleMeal(
           skylightClient,
           currentDate,
           dinnerCategory.id,
-          recipeId
+          recipeId,
+          event.title
         );
 
         state.upsertMealSitting({
@@ -159,7 +155,7 @@ export async function syncMeals(
         });
 
         try {
-          await deleteMealSitting(skylightClient, stateRecord.skylightSittingId);
+          await deleteMealSitting(skylightClient, stateRecord.skylightSittingId, stateRecord.date);
         } catch (error) {
           logger.warn('Could not delete Skylight meal sitting (may already be gone)', {
             sittingId: stateRecord.skylightSittingId,
@@ -212,7 +208,7 @@ async function handleNewMealEvent(
   }
 
   // Schedule the meal sitting
-  const sitting = await scheduleMeal(skylightClient, dateStr, defaultCategoryId, recipeId);
+  const sitting = await scheduleMeal(skylightClient, dateStr, defaultCategoryId, recipeId, event.title);
 
   state.upsertMealSitting({
     anylistEventId: event.identifier,

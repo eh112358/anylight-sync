@@ -155,53 +155,24 @@ any.teardown();
 **Base URL:** `https://app.ourskylight.com`
 **⚠️ Warning:** No official API. May break if Skylight updates their backend without notice.
 
-### Authentication (2-step)
+### Authentication
 
-**Step 1 — Login:**
-```
-POST https://app.ourskylight.com/api/sessions
-Content-Type: application/json
+`POST /api/sessions` with Basic auth is no longer accepted. As of December 2026 it returns 401: "This version of Skylight is no longer supported."
 
-{ "email": "...", "password": "..." }
-```
+Sign in the way the current app does:
 
-**Response:**
-```json
-{
-  "data": {
-    "id": "userId",
-    "attributes": {
-      "email": "...",
-      "token": "abc123token",
-      "subscription_status": "plus"
-    }
-  }
-}
-```
+1. `GET /auth/session/new` and read the form `authenticity_token` (keep the session cookie).
+2. `POST /auth/session` with the email, password, and token.
+3. `GET /oauth/authorize` with PKCE (`client_id=skylight-mobile`, S256 `code_challenge`).
+4. `POST /oauth/token` with the authorization code and `code_verifier`.
 
-**Step 2 — All subsequent requests:**
-```
-Authorization: Basic base64(userId + ":" + token)
-Accept: application/json
-```
+API calls then use `Authorization: Bearer <access_token>` and `Skylight-Api-Version: 2026-05-01`. Refresh tokens rotate. `GET /api/frames` lists frame ids after login.
 
-Token is stable — cache it and re-login only on 401.
+Skylight may email a 6-digit code instead of finishing step 2. The service waits for that code in `/data/skylight-login-code`.
 
 ### Finding Your Frame ID
 
-The `frameId` is your household identifier. One-time setup:
-
-1. Install [Proxyman](https://proxyman.io/) or [mitmproxy](https://mitmproxy.org/) on your Mac/PC
-2. Configure your phone to route traffic through it
-3. Open the Skylight app and navigate around
-4. Look for requests to `app.ourskylight.com/api/frames/{frameId}/...`
-5. Copy that `frameId` value — it won't change
-
-Alternatively, once you have a valid auth token, call:
-```
-GET /api/frames/{frameId}/devices
-```
-...but you need the frameId to call this. Use the proxy approach first.
+The `frameId` is your household identifier. After login, `GET /api/frames` returns every frame. `npm run list-frames` prints them, and the service logs them at startup. If the account has one frame, `SKYLIGHT_FRAME_ID` can be left blank.
 
 ### Response Format (JSON:API)
 
@@ -225,12 +196,12 @@ All endpoints are relative to `https://app.ourskylight.com` and require `{frameI
 | Operation | Method | Path |
 |---|---|---|
 | Get all lists | GET | `/api/frames/{frameId}/lists` |
-| Get list + items | GET | `/api/frames/{frameId}/lists/{listId}` |
+| Get list items | GET | `/api/frames/{frameId}/lists/{listId}/list_items` |
 | Create list | POST | `/api/frames/{frameId}/lists` |
 | Update list | PUT | `/api/frames/{frameId}/lists/{listId}` |
 | Delete list | DELETE | `/api/frames/{frameId}/lists/{listId}` |
 | Add item | POST | `/api/frames/{frameId}/lists/{listId}/list_items` |
-| Update item | PUT | `/api/frames/{frameId}/lists/{listId}/list_items/{itemId}` |
+| Update item | PATCH | `/api/frames/{frameId}/lists/{listId}/list_items/{itemId}` |
 | Delete item | DELETE | `/api/frames/{frameId}/lists/{listId}/list_items/{itemId}` |
 
 **List kinds:** `"shopping"` or `"to_do"`
@@ -322,7 +293,7 @@ All endpoints are relative to `https://app.ourskylight.com` and require `{frameI
 - `attributes.date` — `YYYY-MM-DD`
 - `attributes.meal_time` — category name (e.g., `"Dinner"`)
 
-**`date_max` is exclusive** — to include events on a specific end date, add 1 day to it.
+**`date_max` is inclusive** in current clients — pass the last day you want, and send both `date_min` and `date_max`.
 
 ---
 
@@ -468,6 +439,8 @@ Skylight has a persistent "Recipe Box" (`/meals/recipes`). The workflow:
 
 ### TypeScript client skeleton
 
+The sample below is the old Basic-auth client. `src/skylight/client.ts` is the current OAuth client. Do not copy the login from this sample.
+
 ```typescript
 // src/skylight/client.ts
 
@@ -601,7 +574,7 @@ SQLite DB file should live on a PVC mounted at `/data` so state survives pod res
 4. **Skylight rate limiting** — unknown limits; use polite intervals (60s+) and back off on 429s
 5. **Item quantity:** Skylight has no quantity field — encode it in the label (e.g., `"2 lbs Ground Beef"`) or drop it
 6. **AnyList categories vs Skylight sections:** AnyList auto-categorizes items; Skylight uses freeform section strings. Mapping is approximate
-7. **Skylight `date_max` is exclusive** — always add 1 day when querying a range
+7. **Skylight `date_min` and `date_max` are both required** for meal sittings. Current clients treat `date_max` as inclusive.
 
 ---
 

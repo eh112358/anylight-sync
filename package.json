@@ -8,10 +8,11 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
-    "test": "node --test dist/**/*.test.js"
+    "test": "npm run build && node --test \"dist/**/*.test.js\"",
+    "list-frames": "tsx src/scripts/list-frames.ts"
   },
   "dependencies": {
-    "anylist": "^0.8.5",
+    "anylist": "0.8.6",
     "better-sqlite3": "^9.4.3"
   },
   "devDependencies": {

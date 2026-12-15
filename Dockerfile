@@ -2,8 +2,12 @@
 FROM node:20-alpine AS builder
 WORKDIR /app
 
-COPY package*.json ./
-RUN npm install
+# better-sqlite3 is a native module. Prebuilds cover musl, and these packages
+# are the fallback when a prebuild is missing for this Node version.
+RUN apk add --no-cache python3 make g++
+
+COPY package.json package-lock.json ./
+RUN npm ci
 
 COPY tsconfig.json ./
 COPY src/ ./src/
@@ -13,16 +17,17 @@ RUN npm run build
 FROM node:20-alpine AS runtime
 WORKDIR /app
 
-# Run as a non-root user for security
-RUN addgroup -S appgroup && adduser -S appuser -G appgroup
+RUN apk add --no-cache python3 make g++ \
+  && addgroup -S appgroup \
+  && adduser -S appuser -G appgroup
 
-COPY package*.json ./
-# Only install production dependencies (no TypeScript compiler, no dev tools)
-RUN npm install --only=production
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev \
+  && apk del python3 make g++
 
 COPY --from=builder /app/dist ./dist
 
-# The SQLite database lives here — mount a persistent volume at this path in k8s
+# SQLite state and the Skylight refresh token live here. Mount a volume at /data.
 RUN mkdir -p /data && chown appuser:appgroup /data
 
 USER appuser

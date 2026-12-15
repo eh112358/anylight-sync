@@ -1,14 +1,23 @@
-version: '3.8'
+# AnyList ↔ Skylight sync for a NAS (QNAP Container Station or any Docker host).
+# Copy .env.example to .env and fill it in before the first start.
+# Do not commit .env.
+
+version: "3.8"
 
 services:
   sync:
     build: .
-    # For local dev, mount src/ so you can rebuild quickly without rebuilding the image
-    # Use 'npm run dev' instead of 'node dist/index.js' for hot reload
     env_file:
       - .env
+    environment:
+      # TZ is the container clock. TIMEZONE is what the sync uses for "today".
+      # Both follow TIMEZONE in .env, and fall back to America/Chicago.
+      TZ: ${TIMEZONE:-America/Chicago}
+      TIMEZONE: ${TIMEZONE:-America/Chicago}
+      # Keep the database on the volume even if .env points somewhere else.
+      STATE_DB_PATH: /data/sync-state.db
     volumes:
-      # SQLite state database — persists between restarts
+      # SQLite state, AnyList credential cache, and the Skylight refresh token.
       - sync-data:/data
     restart: unless-stopped
 
