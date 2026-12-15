@@ -4,8 +4,8 @@
 //   1. Load and validate config
 //   2. Open the SQLite state database
 //   3. Connect to AnyList (WebSocket)
-//   4. Log in to Skylight
-//   5. Reconcile: align both platforms with AnyList as source of truth
+//   4. Log in to Skylight and choose a frame (GET /api/frames)
+//   5. Reconcile lists: align both platforms with AnyList as source of truth
 //   6. Register WebSocket listener (triggers an immediate poll when AnyList changes)
 //   7. Run the first poll cycle immediately
 //   8. Schedule recurring poll cycles every SYNC_INTERVAL_MS
@@ -20,31 +20,53 @@
 //   when a change is detected. When it drops (frequently), the scheduled
 //   poll loop catches changes within SYNC_INTERVAL_MS.
 
+import path from 'node:path';
 import { loadConfig } from './config.js';
 import { AnyListClient } from './anylist/client.js';
-import { SkylightClient } from './skylight/client.js';
+import { SkylightClient, describeFrames } from './skylight/client.js';
+import { chooseFrame } from './skylight/frames.js';
 import { StateStore } from './sync/state.js';
 import { reconcileOnStartup } from './sync/reconcile.js';
 import { syncListPair } from './sync/lists.js';
+import { syncMeals } from './sync/meals.js';
+import { loadDotEnv } from './utils/dotenv.js';
 import { logger } from './utils/logger.js';
 
 async function main(): Promise<void> {
+  loadDotEnv();
   const config = loadConfig();
+  const dataDir = path.dirname(config.stateDbPath);
 
   // --- Initialize state database ---
   const state = new StateStore(config.stateDbPath);
 
   // --- Connect to AnyList ---
-  const anylistClient = new AnyListClient(config.anylist.email, config.anylist.password);
+  const anylistClient = new AnyListClient(
+    config.anylist.email,
+    config.anylist.password,
+    path.join(dataDir, 'anylist-credentials')
+  );
   await anylistClient.connect();
 
   // --- Connect to Skylight ---
   const skylightClient = new SkylightClient(
     config.skylight.email,
     config.skylight.password,
-    config.skylight.frameId
+    config.skylight.frameId,
+    {
+      tokenPath: path.join(dataDir, 'skylight-tokens.json'),
+      loginCodePath: path.join(dataDir, 'skylight-login-code'),
+    }
   );
   await skylightClient.login();
+
+  const frames = await skylightClient.listFrames();
+  logger.info('Skylight frames on this account', {
+    frames: frames.map((frame) => ({ id: frame.id, name: frame.name })),
+  });
+  const frame = chooseFrame(frames, config.skylight.frameId);
+  skylightClient.setFrameId(frame.id);
+  logger.info('Using Skylight frame', { frameId: frame.id, name: frame.name, choices: describeFrames(frames) });
 
   // --- Startup reconciliation ---
   // Aligns both platforms. Returns a map of anylist list name → skylight list ID.
@@ -89,6 +111,14 @@ async function main(): Promise<void> {
             error: error instanceof Error ? error.message : String(error),
           });
         }
+      }
+
+      try {
+        await syncMeals(anylistClient, skylightClient, state, config.timezone);
+      } catch (error) {
+        logger.error('Error syncing meal plan', {
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
     } finally {
       pollRunning = false;

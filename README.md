@@ -17,13 +17,15 @@ A self-hosted service that keeps your AnyList shopping lists and meal plan calen
 
 ## Finding Your Skylight Frame ID
 
-The Frame ID is a unique identifier for your household's Skylight. You need it once during setup.
+After you fill in `SKYLIGHT_EMAIL` and `SKYLIGHT_PASSWORD`, list the frames on the account:
 
-1. Install [Proxyman](https://proxyman.io/) (Mac) or [mitmproxy](https://mitmproxy.org/) on your computer
-2. Configure your phone to route traffic through it
-3. Open the Skylight app and tap around (view your lists, calendar, etc.)
-4. Look for requests to `app.ourskylight.com/api/frames/XXXXXXXX/...`
-5. Copy that `XXXXXXXX` value — that's your Frame ID
+```bash
+npm run list-frames
+```
+
+That prints each frame id. If the account has one frame, leave `SKYLIGHT_FRAME_ID` blank and the service selects it. The service also prints the same list in its startup logs.
+
+If Skylight emails a 6-digit login code, write that code to `.skylight-login-code` in the directory where you ran the command (or to `/data/skylight-login-code` inside the container) and leave the process running.
 
 ## Setup
 
@@ -40,7 +42,7 @@ ANYLIST_EMAIL=your@email.com
 ANYLIST_PASSWORD=yourpassword
 SKYLIGHT_EMAIL=your@email.com
 SKYLIGHT_PASSWORD=yourpassword
-SKYLIGHT_FRAME_ID=your-frame-id-here
+SKYLIGHT_FRAME_ID=
 
 # Which lists to sync — format: "AnyList Name=Skylight Name"
 LIST_SYNC_PAIRS=Grocery List=Grocery List
@@ -69,6 +71,36 @@ docker build -t anylist-skylight-sync .
 # Run it
 docker compose up
 ```
+
+## Deploying with Docker Compose on a QNAP NAS
+
+The NAS this was checked for is x86_64 with Docker (Container Station). Build the image on the NAS so `better-sqlite3` matches that machine. From the project directory:
+
+```bash
+cp .env.example .env
+# Edit .env: emails, passwords, LIST_SYNC_PAIRS, TIMEZONE=America/Chicago.
+# Leave SKYLIGHT_FRAME_ID blank if the account has one frame.
+
+docker compose up -d --build
+docker compose logs -f
+```
+
+What that gives you:
+
+- `restart: unless-stopped`, so Container Station brings it back after a reboot
+- secrets only in `.env` (gitignored), loaded with `env_file`
+- a `sync-data` volume mounted at `/data` for the SQLite database and the Skylight refresh token
+- `TIMEZONE` and `TZ` set from `.env`, defaulting to `America/Chicago`
+
+On startup the logs include a line `Skylight frames on this account` with every frame id. If you have more than one frame, set `SKYLIGHT_FRAME_ID` in `.env` and run `docker compose up -d` again.
+
+If Skylight emails a login code, write the 6 digits into the data volume and leave the container running:
+
+```bash
+docker compose exec -u root sync sh -c 'echo 123456 > /data/skylight-login-code'
+```
+
+Replace `123456` with the code from the email. The service picks the file up within a few seconds.
 
 ## Deploying to Kubernetes
 
@@ -150,10 +182,10 @@ AnyList updated via API
 | `ANYLIST_PASSWORD` | Yes | — | Your AnyList password |
 | `SKYLIGHT_EMAIL` | Yes | — | Your Skylight login email |
 | `SKYLIGHT_PASSWORD` | Yes | — | Your Skylight password |
-| `SKYLIGHT_FRAME_ID` | Yes | — | Your household Frame ID (see setup above) |
+| `SKYLIGHT_FRAME_ID` | Only when the account has more than one frame | (the only frame) | Frame id from `npm run list-frames` or the startup log |
 | `LIST_SYNC_PAIRS` | Yes | — | Comma-separated list pairs (see above) |
 | `SYNC_INTERVAL_MS` | No | `60000` | How often to poll Skylight (minimum 10000ms) |
-| `TIMEZONE` | No | `America/New_York` | Your local timezone |
+| `TIMEZONE` | No | `America/Chicago` | IANA timezone used to decide "today" for meal sync |
 | `LOG_LEVEL` | No | `info` | `debug`, `info`, `warn`, or `error` |
 | `STATE_DB_PATH` | No | `/data/sync-state.db` | Where the SQLite state file lives |
 

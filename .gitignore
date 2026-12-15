@@ -1,5 +1,9 @@
 # Secrets — never commit these
 .env
+.skylight-tokens.json
+.skylight-login-code
+skylight-tokens.json
+skylight-login-code
 
 # Dependencies
 node_modules/

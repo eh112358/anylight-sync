@@ -8,6 +8,7 @@
 const AnyList = require('anylist');
 
 import { logger } from '../utils/logger.js';
+import { userIdFromAccessToken } from './token.js';
 import type { AnyListItem, AnyListList, AnyListMealEvent } from './types.js';
 
 export class AnyListClient {
@@ -19,15 +20,32 @@ export class AnyListClient {
 
   constructor(
     private readonly email: string,
-    private readonly password: string
+    private readonly password: string,
+    // Persist the library's encrypted token next to the SQLite file. The
+    // default path is the process home directory, which the container user
+    // may not be able to write.
+    private readonly credentialsFile?: string
   ) {}
 
   // --- Connection lifecycle ---
 
   async connect(): Promise<void> {
     logger.info('Connecting to AnyList');
-    this.client = new AnyList({ email: this.email, password: this.password });
+    this.client = new AnyList({
+      email: this.email,
+      password: this.password,
+      ...(this.credentialsFile !== undefined ? { credentialsFile: this.credentialsFile } : {}),
+    });
     await this.client.login();
+    // anylist 0.8.6 leaves uid unset, so meal and recipe writes omit userId
+    // and do not persist. The access token's sub claim is that id. List loads
+    // copy uid onto each item, so this has to happen before getLists().
+    const userId = userIdFromAccessToken(this.client.accessToken);
+    if (userId) {
+      this.client.uid = userId;
+    } else {
+      logger.warn('AnyList access token had no subject claim. Meal writes may not persist.');
+    }
     await this.client.getLists();
     this.connected = true;
     logger.info('AnyList connection established');
@@ -150,7 +168,8 @@ export class AnyListClient {
   async addMealEvent(title: string, date: Date): Promise<AnyListMealEvent> {
     this.assertConnected();
 
-    const event = this.client.createEvent({ title, date });
+    // createEvent is async: it loads the calendar id before returning the event.
+    const event = await this.client.createEvent({ title, date });
     await event.save();
 
     logger.debug('Added meal event to AnyList', { title, date });

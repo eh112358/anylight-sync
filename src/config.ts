@@ -28,6 +28,15 @@ export interface Config {
   stateDbPath: string;
 }
 
+function parseListPairsOrExit(raw: string): ListSyncPair[] {
+  try {
+    return parseListSyncPairs(raw);
+  } catch (error) {
+    logger.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
+}
+
 function requireEnv(name: string): string {
   const value = process.env[name];
   if (!value) {
@@ -38,26 +47,23 @@ function requireEnv(name: string): string {
   return value;
 }
 
-function parseListSyncPairs(raw: string): ListSyncPair[] {
+export function parseListSyncPairs(raw: string): ListSyncPair[] {
   // Format: "AnyList Name=Skylight Name,Another List=Another Skylight List"
   const pairs = raw.split(',').map((pair) => pair.trim()).filter(Boolean);
 
   if (pairs.length === 0) {
-    logger.error('LIST_SYNC_PAIRS is empty. Provide at least one pair, e.g. "Grocery List=Grocery List"');
-    process.exit(1);
+    throw new Error('LIST_SYNC_PAIRS is empty. Provide at least one pair, e.g. "Grocery List=Grocery List"');
   }
 
   return pairs.map((pair) => {
     const equalsIndex = pair.indexOf('=');
     if (equalsIndex === -1) {
-      logger.error(`Invalid LIST_SYNC_PAIRS entry: "${pair}". Each entry must be in the format "AnyList Name=Skylight Name"`);
-      process.exit(1);
+      throw new Error(`Invalid LIST_SYNC_PAIRS entry: "${pair}". Each entry must be in the format "AnyList Name=Skylight Name"`);
     }
     const anylistName = pair.slice(0, equalsIndex).trim();
     const skylightName = pair.slice(equalsIndex + 1).trim();
     if (!anylistName || !skylightName) {
-      logger.error(`Invalid LIST_SYNC_PAIRS entry: "${pair}". Both the AnyList name and Skylight name must be non-empty.`);
-      process.exit(1);
+      throw new Error(`Invalid LIST_SYNC_PAIRS entry: "${pair}". Both the AnyList name and Skylight name must be non-empty.`);
     }
     return { anylistName, skylightName };
   });
@@ -72,11 +78,12 @@ export function loadConfig(): Config {
     skylight: {
       email: requireEnv('SKYLIGHT_EMAIL'),
       password: requireEnv('SKYLIGHT_PASSWORD'),
-      frameId: requireEnv('SKYLIGHT_FRAME_ID'),
+      // Optional. An empty value means "use the only frame on the account".
+      frameId: process.env['SKYLIGHT_FRAME_ID']?.trim() ?? '',
     },
-    listSyncPairs: parseListSyncPairs(requireEnv('LIST_SYNC_PAIRS')),
+    listSyncPairs: parseListPairsOrExit(requireEnv('LIST_SYNC_PAIRS')),
     syncIntervalMs: parseInt(process.env['SYNC_INTERVAL_MS'] ?? '60000', 10),
-    timezone: process.env['TIMEZONE'] ?? 'America/New_York',
+    timezone: process.env['TIMEZONE'] ?? 'America/Chicago',
     logLevel: process.env['LOG_LEVEL'] ?? 'info',
     stateDbPath: process.env['STATE_DB_PATH'] ?? '/data/sync-state.db',
   };
@@ -84,6 +91,13 @@ export function loadConfig(): Config {
   // Validate that the poll interval is a sensible number
   if (isNaN(config.syncIntervalMs) || config.syncIntervalMs < 10000) {
     logger.error(`SYNC_INTERVAL_MS must be a number >= 10000 (10 seconds). Got: ${process.env['SYNC_INTERVAL_MS']}`);
+    process.exit(1);
+  }
+
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: config.timezone }).format(new Date());
+  } catch {
+    logger.error(`TIMEZONE is not a valid IANA timezone: ${config.timezone}`);
     process.exit(1);
   }
 

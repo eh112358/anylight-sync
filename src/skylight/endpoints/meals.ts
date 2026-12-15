@@ -3,6 +3,7 @@
 // Requires a Skylight Plus subscription.
 
 import type { SkylightClient } from '../client.js';
+import { asResourceArray, unwrapResource } from '../json.js';
 import type {
   JsonApiResponse,
   SkylightMealCategory,
@@ -15,25 +16,19 @@ import type {
 
 const FRAME_PATH = '/api/frames/{frameId}';
 
-// --- Meal categories (Breakfast, Lunch, Dinner, Snack) ---
-
 export async function getMealCategories(client: SkylightClient): Promise<SkylightMealCategory[]> {
   const response = await client.get<JsonApiResponse<SkylightMealCategoryAttributes>>(
     `${FRAME_PATH}/meals/categories`
   );
-  const data = Array.isArray(response.data) ? response.data : [response.data];
-  return data as SkylightMealCategory[];
+  return asResourceArray(response);
 }
-
-// --- Recipe box ---
 
 export async function getAllRecipes(client: SkylightClient): Promise<SkylightRecipe[]> {
   const response = await client.get<JsonApiResponse<SkylightRecipeAttributes>>(
     `${FRAME_PATH}/meals/recipes`,
     { include: 'meal_category' }
   );
-  const data = Array.isArray(response.data) ? response.data : [response.data];
-  return data as SkylightRecipe[];
+  return asResourceArray(response);
 }
 
 export async function createRecipe(
@@ -42,76 +37,59 @@ export async function createRecipe(
   mealCategoryId: string,
   description: string = ''
 ): Promise<SkylightRecipe> {
-  const body = {
-    summary,
-    description,
-    meal_category_id: mealCategoryId,
-  };
-
-  const response = await client.post<unknown>(
-    `${FRAME_PATH}/meals/recipes`,
-    body
+  return unwrapResource<SkylightRecipeAttributes>(
+    await client.post(`${FRAME_PATH}/meals/recipes`, {
+      summary,
+      description,
+      meal_category_id: mealCategoryId,
+    }),
+    'create recipe'
   );
-  console.log('[DEBUG] createRecipe response:', JSON.stringify(response));
-  return (response as JsonApiResponse<SkylightRecipeAttributes>).data as SkylightRecipe;
 }
 
-export async function deleteRecipe(client: SkylightClient, recipeId: string): Promise<void> {
-  await client.delete(`${FRAME_PATH}/meals/recipes/${recipeId}`);
-}
-
-// --- Meal sittings (scheduled meals on the calendar) ---
-
-// date_max is exclusive in the Skylight API, so we add 1 day to include the end date.
+// Current clients pass date_max through as an inclusive YYYY-MM-DD bound.
+// Both date_min and date_max are required; omitting either is a 422.
 export async function getMealSittings(
   client: SkylightClient,
   dateMin: string,
   dateMax: string
 ): Promise<SkylightMealSitting[]> {
-  // Add 1 day to dateMax because Skylight's date_max is exclusive
-  const exclusiveDateMax = addOneDay(dateMax);
-
   const response = await client.get<JsonApiResponse<SkylightMealSittingAttributes>>(
     `${FRAME_PATH}/meals/sittings`,
-    { date_min: dateMin, date_max: exclusiveDateMax }
+    { date_min: dateMin, date_max: dateMax }
   );
-  const data = Array.isArray(response.data) ? response.data : [response.data];
-  return data as SkylightMealSitting[];
+  return asResourceArray(response);
 }
 
 export async function scheduleMeal(
   client: SkylightClient,
   date: string,
   mealCategoryId: string,
-  recipeId: string | null = null
+  recipeId: string | null = null,
+  summary: string = ''
 ): Promise<SkylightMealSitting> {
+  // When a recipe is linked, a non-blank summary is rejected with
+  // 422 {"errors":{"summary":["must be blank"]}}. The sitting takes its name
+  // from the recipe. A sitting with no recipe still needs a summary.
   const body: Record<string, unknown> = {
     date,
     meal_category_id: mealCategoryId,
+    summary: recipeId ? '' : summary,
   };
-  if (recipeId) {
-    body['meal_recipe_id'] = recipeId;
-  }
+  if (recipeId) body['meal_recipe_id'] = recipeId;
 
-  const response = await client.post<unknown>(
-    `${FRAME_PATH}/meals/sittings`,
-    body
+  return unwrapResource<SkylightMealSittingAttributes>(
+    await client.post(`${FRAME_PATH}/meals/sittings`, body),
+    'schedule meal'
   );
-  console.log('[DEBUG] scheduleMeal response:', JSON.stringify(response));
-  return (response as JsonApiResponse<SkylightMealSittingAttributes>).data as SkylightMealSitting;
 }
 
+// Sitting member routes are /meals/sittings/{id}/instances/{YYYY-MM-DD}.
+// DELETE /meals/sittings/{id} is not the route current clients use.
 export async function deleteMealSitting(
   client: SkylightClient,
-  sittingId: string
+  sittingId: string,
+  date: string
 ): Promise<void> {
-  await client.delete(`${FRAME_PATH}/meals/sittings/${sittingId}`);
-}
-
-// --- Helper ---
-
-function addOneDay(dateStr: string): string {
-  const date = new Date(dateStr);
-  date.setUTCDate(date.getUTCDate() + 1);
-  return date.toISOString().slice(0, 10); // returns YYYY-MM-DD
+  await client.delete(`${FRAME_PATH}/meals/sittings/${sittingId}/instances/${date}`);
 }

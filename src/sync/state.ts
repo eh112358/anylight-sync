@@ -14,6 +14,8 @@
 //   AnyList is the source of truth. If both sides changed the same item, the
 //   AnyList version wins.
 
+import fs from 'node:fs';
+import path from 'node:path';
 import Database from 'better-sqlite3';
 import { logger } from '../utils/logger.js';
 
@@ -56,6 +58,7 @@ export class StateStore {
 
   constructor(dbPath: string) {
     logger.info('Opening state database', { dbPath });
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     this.db = new Database(dbPath);
     // WAL mode gives better performance and allows reads while a write is happening
     this.db.pragma('journal_mode = WAL');

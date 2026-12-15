@@ -3,6 +3,8 @@
 // Business logic (diffing, deciding what to create/update/delete) lives in src/sync/.
 
 import type { SkylightClient } from '../client.js';
+import { SkylightApiError } from '../client.js';
+import { asResourceArray, unwrapResource } from '../json.js';
 import type {
   JsonApiResponse,
   SkylightList,
@@ -14,57 +16,54 @@ import type {
 
 const FRAME_PATH = '/api/frames/{frameId}';
 
-// --- List operations ---
+// Current clients send a real hex color. A null color is rejected.
+const DEFAULT_LIST_COLOR = '#42D792';
 
 export async function getAllLists(client: SkylightClient): Promise<SkylightList[]> {
   const response = await client.get<JsonApiResponse<SkylightListAttributes>>(`${FRAME_PATH}/lists`);
-  const data = Array.isArray(response.data) ? response.data : [response.data];
-  return data as SkylightList[];
+  return asResourceArray(response);
 }
 
-// Fetches a single list and resolves its items from the "included" sideload.
+// Items live on their own route. The older `GET /lists/{id}?include=list_items`
+// sideload is what this service used to call; current clients read /list_items.
 export async function getListWithItems(
   client: SkylightClient,
   listId: string
 ): Promise<SkylightListWithItems> {
-  const response = await client.get<JsonApiResponse<SkylightListAttributes>>(
-    `${FRAME_PATH}/lists/${listId}`,
-    { include: 'list_items' }
+  const response = await client.get<JsonApiResponse<SkylightListItemAttributes>>(
+    `${FRAME_PATH}/lists/${listId}/list_items`
   );
 
-  const list = response.data as SkylightList;
-
-  // Items are returned in the "included" array, not nested inside the list
-  const items = (response.included ?? []).filter(
-    (resource) => resource.type === 'list_item'
-  ) as unknown as SkylightListItem[];
-
-  return { list, items };
+  return {
+    list: {
+      id: listId,
+      type: 'list',
+      attributes: {
+        label: '',
+        kind: 'shopping',
+        color: null,
+        default_grocery_list: false,
+      },
+    },
+    items: asResourceArray(response),
+  };
 }
 
 export async function createList(
   client: SkylightClient,
   label: string
 ): Promise<SkylightList> {
-  const body = {
-    data: {
-      type: 'list',
-      attributes: {
-        label,
-        kind: 'shopping',
-        color: null,
-      } satisfies Partial<SkylightListAttributes>,
-    },
-  };
-
-  const response = await client.post<JsonApiResponse<SkylightListAttributes>>(
-    `${FRAME_PATH}/lists`,
-    body
+  // Flat body, matching the current app. The old JSON:API envelope is not what
+  // the list create route expects, and color is required.
+  return unwrapResource<SkylightListAttributes>(
+    await client.post(`${FRAME_PATH}/lists`, {
+      label,
+      kind: 'shopping',
+      color: DEFAULT_LIST_COLOR,
+    }),
+    'create list'
   );
-  return response.data as SkylightList;
 }
-
-// --- List item operations ---
 
 export async function addItem(
   client: SkylightClient,
@@ -72,19 +71,13 @@ export async function addItem(
   label: string,
   section: string | null = null
 ): Promise<SkylightListItem> {
-  // Note: despite the JSON:API format used everywhere else, the Skylight list item
-  // creation endpoint expects a flat body — just { label } at the top level.
-  // The section field is included only when present (the API ignores null values poorly).
   const body: Record<string, string> = { label };
-  if (section !== null) {
-    body['section'] = section;
-  }
+  if (section !== null) body['section'] = section;
 
-  const response = await client.post<JsonApiResponse<SkylightListItemAttributes>>(
-    `${FRAME_PATH}/lists/${listId}/list_items`,
-    body
+  return unwrapResource<SkylightListItemAttributes>(
+    await client.post(`${FRAME_PATH}/lists/${listId}/list_items`, body),
+    'add item'
   );
-  return response.data as SkylightListItem;
 }
 
 export async function updateItem(
@@ -93,12 +86,11 @@ export async function updateItem(
   itemId: string,
   changes: Partial<SkylightListItemAttributes>
 ): Promise<SkylightListItem> {
-  // Same as addItem — Skylight expects a flat body, not a JSON:API wrapper
-  const response = await client.put<JsonApiResponse<SkylightListItemAttributes>>(
-    `${FRAME_PATH}/lists/${listId}/list_items/${itemId}`,
-    changes
+  // Item updates are PATCH. PUT is what the older notes described.
+  return unwrapResource<SkylightListItemAttributes>(
+    await client.patch(`${FRAME_PATH}/lists/${listId}/list_items/${itemId}`, changes),
+    'update item'
   );
-  return response.data as SkylightListItem;
 }
 
 export async function deleteItem(
@@ -106,5 +98,15 @@ export async function deleteItem(
   listId: string,
   itemId: string
 ): Promise<void> {
-  await client.delete(`${FRAME_PATH}/lists/${listId}/list_items/${itemId}`);
+  try {
+    await client.delete(`${FRAME_PATH}/lists/${listId}/list_items/${itemId}`);
+  } catch (error) {
+    // Some captures only document bulk_destroy as the working delete. Fall
+    // back when the single-item route is missing or rejects the call.
+    if (error instanceof SkylightApiError && [404, 405, 422].includes(error.status)) {
+      await client.delete(`${FRAME_PATH}/lists/${listId}/list_items/bulk_destroy`, { ids: [itemId] });
+      return;
+    }
+    throw error;
+  }
 }
