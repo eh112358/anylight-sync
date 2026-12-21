@@ -8,7 +8,7 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
-    "test": "npm run build && node --test \"dist/**/*.test.js\"",
+    "test": "npm run build && node --test $(find dist -name '*.test.js' | sort)",
     "list-frames": "tsx src/scripts/list-frames.ts"
   },
   "dependencies": {
