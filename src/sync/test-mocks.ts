@@ -117,7 +117,16 @@ export class MockAnyListClient {
 
 /**
  * In-memory Skylight HTTP stub. Implements the subset of SkylightClient methods
- * that list endpoint helpers call (get / post / put / delete).
+ * that current list endpoint helpers call (get / post / patch / delete).
+ *
+ * Matches the post-#4 routes:
+ * - GET  /lists
+ * - GET  /lists/{id}/list_items
+ * - POST /lists                  (flat { label, kind, color })
+ * - POST /lists/{id}/list_items  (flat { label })
+ * - PATCH /lists/{id}/list_items/{itemId}
+ * - DELETE /lists/{id}/list_items/{itemId}
+ * - DELETE /lists/{id}/list_items/bulk_destroy  ({ ids })
  */
 export class MockSkylightClient {
   lists: SkylightList[] = [];
@@ -152,23 +161,15 @@ export class MockSkylightClient {
   }
 
   async get<T>(path: string, _params?: Record<string, string>): Promise<T> {
-    const listsMatch = path.match(/\/lists$/);
-    if (listsMatch) {
-      return {
-        data: this.lists,
-      } as T;
+    if (/\/lists$/.test(path)) {
+      return { data: this.lists } as T;
     }
 
-    const listMatch = path.match(/\/lists\/([^/?]+)$/);
-    if (listMatch) {
-      const listId = listMatch[1]!;
-      const list = this.lists.find((l) => l.id === listId);
-      if (!list) throw new Error(`Skylight list not found: ${listId}`);
+    const itemsMatch = path.match(/\/lists\/([^/?]+)\/list_items$/);
+    if (itemsMatch) {
+      const listId = itemsMatch[1]!;
       const items = this.itemsByListId.get(listId) ?? [];
-      return {
-        data: list,
-        included: items,
-      } as T;
+      return { data: items } as T;
     }
 
     throw new Error(`Unexpected Skylight GET path: ${path}`);
@@ -176,7 +177,7 @@ export class MockSkylightClient {
 
   async post<T>(path: string, body: unknown): Promise<T> {
     if (/\/lists$/.test(path)) {
-      const label = (body as { data: { attributes: { label: string } } }).data.attributes.label;
+      const label = readCreateListLabel(body);
       const list = makeSkylightList(`sl-new-${this.nextListId++}`, label);
       this.lists.push(list);
       this.itemsByListId.set(list.id, []);
@@ -199,9 +200,9 @@ export class MockSkylightClient {
     throw new Error(`Unexpected Skylight POST path: ${path}`);
   }
 
-  async put<T>(path: string, body: unknown): Promise<T> {
+  async patch<T>(path: string, body: unknown): Promise<T> {
     const match = path.match(/\/lists\/([^/]+)\/list_items\/([^/]+)$/);
-    if (!match) throw new Error(`Unexpected Skylight PUT path: ${path}`);
+    if (!match) throw new Error(`Unexpected Skylight PATCH path: ${path}`);
     const listId = match[1]!;
     const itemId = match[2]!;
     const changes = body as Partial<SkylightListItemAttributes>;
@@ -213,11 +214,23 @@ export class MockSkylightClient {
     return { data: item } as T;
   }
 
-  async delete(path: string): Promise<void> {
+  async delete(path: string, body?: unknown): Promise<void> {
+    const bulkMatch = path.match(/\/lists\/([^/]+)\/list_items\/bulk_destroy$/);
+    if (bulkMatch) {
+      const listId = bulkMatch[1]!;
+      const ids = (body as { ids?: string[] } | undefined)?.ids ?? [];
+      for (const itemId of ids) {
+        this.removeItem(listId, itemId);
+      }
+      return;
+    }
+
     const match = path.match(/\/lists\/([^/]+)\/list_items\/([^/]+)$/);
     if (!match) throw new Error(`Unexpected Skylight DELETE path: ${path}`);
-    const listId = match[1]!;
-    const itemId = match[2]!;
+    this.removeItem(match[1]!, match[2]!);
+  }
+
+  private removeItem(listId: string, itemId: string): void {
     const items = this.itemsByListId.get(listId) ?? [];
     this.itemsByListId.set(
       listId,
@@ -229,4 +242,16 @@ export class MockSkylightClient {
   asClient(): SkylightClient {
     return this as unknown as SkylightClient;
   }
+}
+
+function readCreateListLabel(body: unknown): string {
+  if (body && typeof body === 'object') {
+    const record = body as {
+      label?: unknown;
+      data?: { attributes?: { label?: unknown } };
+    };
+    if (typeof record.label === 'string') return record.label;
+    if (typeof record.data?.attributes?.label === 'string') return record.data.attributes.label;
+  }
+  throw new Error(`Create list body missing label: ${JSON.stringify(body)}`);
 }
