@@ -6,7 +6,9 @@
 // The key challenge on a fresh start (empty state DB): both platforms may already
 // have the same items. We must NOT duplicate them. So we:
 //   Pass 1 — Match existing items by label and record pairings in state
-//   Pass 2 — Delete Skylight items with no AnyList counterpart
+//   Pass 2 — Copy unmatched Skylight items onto AnyList (same as a live poll).
+//            If AnyList deleted a previously paired item while we were down,
+//            AnyList wins and the leftover Skylight item is removed.
 //
 // This must call refreshLists() to get current AnyList data, since connect()
 // only does an initial load.
@@ -202,22 +204,78 @@ export async function reconcileOnStartup(
       }
     }
 
-    // --- Pass 2: Remove Skylight items with no AnyList counterpart ---
-    // Anything still in unknownSkylightByLabel was not matched to an AnyList item.
-    // Since AnyList is the source of truth, remove them from Skylight.
+    // AnyList deletes that happened while the service was down: the pairing
+    // is still in SQLite, so the Skylight item was excluded from the unmatched
+    // map. AnyList wins — remove the leftover Skylight item.
+    const liveAnylistIds = new Set(anylistList.items.map((item) => item.identifier));
+    for (const record of knownByAnylistId.values()) {
+      if (liveAnylistIds.has(record.anylistItemId)) continue;
+      logger.info('Item deleted from AnyList while down — removing from Skylight', {
+        label: record.label,
+      });
+      try {
+        await deleteItem(skylightClient, skylightListId, record.skylightItemId);
+      } catch (error) {
+        logger.warn('Could not delete Skylight item for an AnyList delete (may already be gone)', {
+          skylightItemId: record.skylightItemId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      state.deleteListItemByAnylistId(record.anylistItemId);
+    }
+
+    // --- Pass 2: Copy unmatched Skylight items onto AnyList ---
+    // Live polls already import Skylight-only adds. Deleting them on startup
+    // dropped groceries added on Skylight during downtime. Duplicate leftovers
+    // from pass 1 stay unmatched here and are imported too only when they have
+    // no AnyList counterpart — extras that shared a label were already paired
+    // or, if AnyList had fewer copies, remain unmatched.
+    //
+    // Extra Skylight copies of a label that AnyList already has are still
+    // unmatched after pairing. Importing those would duplicate AnyList.
+    // Delete leftover extras; import only labels AnyList does not already have.
+    const anylistLabels = new Set(
+      anylistList.items.map((item) => {
+        const itemLabel = item.quantity ? `${item.quantity} ${item.name}` : item.name;
+        return itemLabel.toLowerCase().trim();
+      })
+    );
+
     for (const unmatchedItems of unknownSkylightByLabel.values()) {
       for (const skylightItem of unmatchedItems) {
-        logger.info('Item in Skylight but not AnyList — removing from Skylight', {
-          label: skylightItem.attributes.label,
-        });
-        try {
-          await deleteItem(skylightClient, skylightListId, skylightItem.id);
-        } catch (error) {
-          logger.warn('Could not delete unmatched Skylight item (may already be gone)', {
-            skylightItemId: skylightItem.id,
-            error: error instanceof Error ? error.message : String(error),
+        const label = skylightItem.attributes.label;
+        const labelKey = label.toLowerCase().trim();
+        if (anylistLabels.has(labelKey)) {
+          logger.info('Extra Skylight item shares an AnyList label — removing from Skylight', {
+            label,
           });
+          try {
+            await deleteItem(skylightClient, skylightListId, skylightItem.id);
+          } catch (error) {
+            logger.warn('Could not delete unmatched Skylight item (may already be gone)', {
+              skylightItemId: skylightItem.id,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
+          continue;
         }
+
+        logger.info('Item in Skylight but not AnyList — adding to AnyList', { label });
+        const newAnylistItem = await anylistClient.addItem(pair.anylistName, label);
+        if (skylightItem.attributes.status === 'completed') {
+          await anylistClient.updateItemChecked(pair.anylistName, newAnylistItem.identifier, true);
+        }
+        state.upsertListItem({
+          anylistItemId: newAnylistItem.identifier,
+          skylightItemId: skylightItem.id,
+          anylistListId: anylistList.identifier,
+          skylightListId,
+          label,
+          status: skylightItem.attributes.status,
+          syncedAt: Date.now(),
+          lastWriteSource: 'skylight',
+        });
+        anylistLabels.add(labelKey);
       }
     }
 

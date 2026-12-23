@@ -5,7 +5,7 @@ A self-hosted service that keeps your AnyList shopping lists in sync with your S
 ## What it does
 
 - **Shopping lists:** Any item you add, check off, or remove in AnyList appears on your Skylight within seconds. Changes made on the Skylight side sync back to AnyList on the next poll cycle (every 60 seconds by default).
-- **AnyList wins:** If both sides change the same item, the AnyList version is the source of truth. On startup, unmatched Skylight-only items are deleted.
+- **AnyList wins:** If both sides change the same item, the AnyList version is the source of truth. On startup, Skylight-only items are copied onto AnyList, matching live poll behavior. If AnyList deleted a previously paired item while the service was down, that delete still wins.
 - **Crash recovery:** If the service restarts, it reconciles both platforms using AnyList as the source of truth.
 
 Meal planning sync is out of scope.

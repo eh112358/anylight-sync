@@ -111,7 +111,7 @@ describe('reconcileOnStartup', () => {
     assert.equal(record.lastWriteSource, 'anylist');
   });
 
-  it('deletes Skylight-only items with no AnyList counterpart', async () => {
+  it('copies Skylight-only items onto AnyList instead of deleting them', async () => {
     const s = openState();
     const anylist = new MockAnyListClient([
       {
@@ -123,14 +123,50 @@ describe('reconcileOnStartup', () => {
     const skylight = new MockSkylightClient();
     skylight.seedList(makeSkylightList('slist', 'Grocery List'), [
       makeSkylightItem('si-1', 'Milk'),
-      makeSkylightItem('si-orphan', 'Orphan Snack'),
+      makeSkylightItem('si-orphan', 'Orphan Snack', 'completed'),
     ]);
 
     await reconcileOnStartup(anylist.asClient(), skylight.asClient(), s, PAIRS);
 
-    assert.deepEqual(skylight.deletedItems, [{ listId: 'slist', itemId: 'si-orphan' }]);
-    assert.equal(s.getListItemBySkylightId('si-orphan') ?? null, null);
+    assert.equal(skylight.deletedItems.length, 0);
+    assert.equal(anylist.added.length, 1);
+    assert.equal(anylist.added[0]!.name, 'Orphan Snack');
+    assert.equal(anylist.updatedChecked.length, 1);
+    assert.equal(anylist.updatedChecked[0]!.checked, true);
+    const imported = s.getListItemBySkylightId('si-orphan');
+    assert.ok(imported);
+    assert.equal(imported.lastWriteSource, 'skylight');
+    assert.equal(imported.status, 'completed');
     assert.ok(s.getListItemByAnylistId('al-1'));
+    assert.equal(anylist.getListByName('Grocery List')!.items.length, 2);
+  });
+
+  it('removes a Skylight item whose AnyList counterpart was deleted while down', async () => {
+    const s = openState();
+    s.upsertListItem({
+      anylistItemId: 'al-gone',
+      skylightItemId: 'si-gone',
+      anylistListId: 'alist',
+      skylightListId: 'slist',
+      label: 'Cookies',
+      status: 'pending',
+      syncedAt: 1_000,
+      lastWriteSource: 'anylist',
+    });
+
+    const anylist = new MockAnyListClient([
+      { identifier: 'alist', name: 'Grocery List', items: [] },
+    ]);
+    const skylight = new MockSkylightClient();
+    skylight.seedList(makeSkylightList('slist', 'Grocery List'), [
+      makeSkylightItem('si-gone', 'Cookies'),
+    ]);
+
+    await reconcileOnStartup(anylist.asClient(), skylight.asClient(), s, PAIRS);
+
+    assert.deepEqual(skylight.deletedItems, [{ listId: 'slist', itemId: 'si-gone' }]);
+    assert.equal(anylist.added.length, 0);
+    assert.equal(s.getAllListItems().length, 0);
   });
 
   it('skips already-tracked pairs without recreating them', async () => {
@@ -219,6 +255,7 @@ describe('reconcileOnStartup', () => {
 
     assert.equal(skylight.addedItems.length, 0);
     assert.equal(skylight.deletedItems.length, 1);
+    assert.equal(anylist.added.length, 0);
     const remaining = skylight.itemsByListId.get('slist') ?? [];
     assert.equal(remaining.length, 1);
     const record = s.getListItemByAnylistId('al-1');
