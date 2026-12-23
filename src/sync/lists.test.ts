@@ -66,9 +66,43 @@ describe('syncListPair', () => {
     );
     assert.equal(skylight.updatedItems.length, 1);
     assert.equal(skylight.updatedItems[0]!.changes.status, 'completed');
-    // Skylight items are captured once before AnyList→Skylight writes; newly created
-    // Skylight ids are absent from that snapshot and treated as echo-deletes, so state
-    // may be cleared in the same cycle. Assert the Skylight writes above instead.
+
+    const beef = s.getListItemByAnylistId('al-1');
+    assert.ok(beef);
+    assert.equal(beef.label, '2 lbs Ground Beef');
+    const milk = s.getListItemByAnylistId('al-2');
+    assert.ok(milk);
+    assert.equal(milk.status, 'completed');
+    assert.equal(s.getAllListItems().length, 2);
+  });
+
+  it('keeps a new AnyList item paired and does not duplicate it on later polls', async () => {
+    const s = openState();
+    const anylist = new MockAnyListClient([
+      {
+        identifier: 'alist',
+        name: 'Grocery List',
+        items: [makeAnyListItem({ identifier: 'al-1', name: 'Milk' })],
+      },
+    ]);
+    const skylight = new MockSkylightClient();
+    skylight.seedList(makeSkylightList('slist', 'Grocery List'), []);
+
+    for (let cycle = 0; cycle < 3; cycle++) {
+      await syncListPair(PAIR, 'slist', anylist.asClient(), skylight.asClient(), s);
+    }
+
+    const anylistItems = anylist.getListByName('Grocery List')!.items;
+    const skylightItems = skylight.itemsByListId.get('slist') ?? [];
+    assert.equal(anylistItems.length, 1);
+    assert.equal(anylistItems[0]!.name, 'Milk');
+    assert.equal(skylightItems.length, 1);
+    assert.equal(skylightItems[0]!.attributes.label, 'Milk');
+    assert.equal(skylight.addedItems.length, 1);
+    assert.equal(anylist.added.length, 0);
+    const record = s.getListItemByAnylistId('al-1');
+    assert.ok(record);
+    assert.equal(record.skylightItemId, skylightItems[0]!.id);
   });
 
   it('updates Skylight when AnyList label or status changes', async () => {
@@ -133,10 +167,10 @@ describe('syncListPair', () => {
     await syncListPair(PAIR, 'slist', anylist.asClient(), skylight.asClient(), s);
 
     assert.deepEqual(skylight.deletedItems, [{ listId: 'slist', itemId: 'si-gone' }]);
-    // Pre-fetched Skylight snapshot still contains the deleted item, so the
-    // Skylight→AnyList pass may re-create it on AnyList in the same cycle.
-    assert.equal(anylist.added.length, 1);
-    assert.equal(anylist.added[0]!.name, 'Cookies');
+    assert.equal(anylist.added.length, 0);
+    assert.equal(anylist.getListByName('Grocery List')!.items.length, 0);
+    assert.equal((skylight.itemsByListId.get('slist') ?? []).length, 0);
+    assert.equal(s.getAllListItems().length, 0);
   });
 
   it('pushes Skylight-only items to AnyList when not an echo', async () => {
