@@ -264,6 +264,42 @@ describe('reconcileOnStartup', () => {
     assert.equal(s.getAllListItems().length, 1);
   });
 
+  it('deletes a leftover Skylight copy when the AnyList name already includes quantity', async () => {
+    const s = openState();
+    const anylist = new MockAnyListClient([
+      {
+        identifier: 'alist',
+        name: 'Grocery List',
+        items: [
+          makeAnyListItem({
+            identifier: 'al-1',
+            name: '2 lbs Extra Lean Ground Beef',
+            quantity: '2 lbs',
+          }),
+        ],
+      },
+    ]);
+    const skylight = new MockSkylightClient();
+    skylight.seedList(makeSkylightList('slist', 'Grocery List'), [
+      makeSkylightItem('si-1', '2 lbs Extra Lean Ground Beef'),
+      makeSkylightItem('si-2', '2 lbs Extra Lean Ground Beef'),
+    ]);
+
+    await reconcileOnStartup(anylist.asClient(), skylight.asClient(), s, PAIRS);
+
+    assert.equal(skylight.addedItems.length, 0);
+    assert.equal(skylight.deletedItems.length, 1);
+    assert.equal(anylist.added.length, 0);
+    assert.equal(anylist.getListByName('Grocery List')!.items.length, 1);
+    const remaining = skylight.itemsByListId.get('slist') ?? [];
+    assert.equal(remaining.length, 1);
+    assert.equal(remaining[0]!.attributes.label, '2 lbs Extra Lean Ground Beef');
+    const record = s.getListItemByAnylistId('al-1');
+    assert.ok(record);
+    assert.equal(record.skylightItemId, remaining[0]!.id);
+    assert.equal(s.getAllListItems().length, 1);
+  });
+
   it('pairs two AnyList items that share a label with two Skylight items', async () => {
     const s = openState();
     const anylist = new MockAnyListClient([

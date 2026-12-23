@@ -235,10 +235,7 @@ export async function reconcileOnStartup(
     // unmatched after pairing. Importing those would duplicate AnyList.
     // Delete leftover extras; import only labels AnyList does not already have.
     const anylistLabels = new Set(
-      anylistList.items.map((item) => {
-        const itemLabel = item.quantity ? `${item.quantity} ${item.name}` : item.name;
-        return itemLabel.toLowerCase().trim();
-      })
+      anylistList.items.map((item) => buildSkylightLabel(item).toLowerCase().trim())
     );
 
     for (const unmatchedItems of unknownSkylightByLabel.values()) {
