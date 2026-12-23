@@ -162,14 +162,16 @@ export class MockSkylightClient {
 
   async get<T>(path: string, _params?: Record<string, string>): Promise<T> {
     if (/\/lists$/.test(path)) {
-      return { data: this.lists } as T;
+      return { data: this.lists.map((list) => copySkylightList(list)) } as T;
     }
 
     const itemsMatch = path.match(/\/lists\/([^/?]+)\/list_items$/);
     if (itemsMatch) {
       const listId = itemsMatch[1]!;
       const items = this.itemsByListId.get(listId) ?? [];
-      return { data: items } as T;
+      // Real HTTP GETs return parsed copies. Returning the live array hid the
+      // create-side pairing drop, because addItem mutated that same snapshot.
+      return { data: items.map((item) => copySkylightItem(item)) } as T;
     }
 
     throw new Error(`Unexpected Skylight GET path: ${path}`);
@@ -182,7 +184,7 @@ export class MockSkylightClient {
       this.lists.push(list);
       this.itemsByListId.set(list.id, []);
       this.createdLists.push(label);
-      return { data: list } as T;
+      return { data: copySkylightList(list) } as T;
     }
 
     const addItemMatch = path.match(/\/lists\/([^/]+)\/list_items$/);
@@ -194,7 +196,7 @@ export class MockSkylightClient {
       items.push(item);
       this.itemsByListId.set(listId, items);
       this.addedItems.push({ listId, label });
-      return { data: item } as T;
+      return { data: copySkylightItem(item) } as T;
     }
 
     throw new Error(`Unexpected Skylight POST path: ${path}`);
@@ -211,7 +213,7 @@ export class MockSkylightClient {
     if (!item) throw new Error(`Skylight item not found: ${itemId}`);
     Object.assign(item.attributes, changes);
     this.updatedItems.push({ listId, itemId, changes });
-    return { data: item } as T;
+    return { data: copySkylightItem(item) } as T;
   }
 
   async delete(path: string, body?: unknown): Promise<void> {
@@ -242,6 +244,14 @@ export class MockSkylightClient {
   asClient(): SkylightClient {
     return this as unknown as SkylightClient;
   }
+}
+
+function copySkylightItem(item: SkylightListItem): SkylightListItem {
+  return { ...item, attributes: { ...item.attributes } };
+}
+
+function copySkylightList(list: SkylightList): SkylightList {
+  return { ...list, attributes: { ...list.attributes } };
 }
 
 function readCreateListLabel(body: unknown): string {

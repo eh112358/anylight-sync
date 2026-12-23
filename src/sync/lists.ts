@@ -3,8 +3,8 @@
 // The main export is syncListPair(), which handles one full bidirectional sync
 // cycle for a single list pair. It:
 //   1. Refreshes AnyList data from the API (critical — avoids stale cache)
-//   2. Fetches current Skylight list state
-//   3. Pushes AnyList changes → Skylight
+//   2. Pushes AnyList changes → Skylight
+//   3. Re-fetches Skylight list state after those writes
 //   4. Pushes Skylight changes → AnyList (skipping echoes of what we just wrote)
 //
 // AnyList is the source of truth. If both sides changed the same item, the
@@ -53,7 +53,12 @@ export async function syncListPair(
     return;
   }
 
-  // Step 2: Fetch current Skylight state (always a live HTTP call)
+  // Step 2: Push AnyList changes → Skylight (runs first so echoes are detectable)
+  await syncAnyListToSkylight(anylistList, skylightListId, skylightClient, state);
+
+  // Step 3: Re-fetch Skylight after those writes. A GET taken before the writes
+  // is a snapshot: newly created ids are missing (pairing drop) and deleted
+  // ids are still present (the delete bounces back onto AnyList).
   const { items: skylightItems } = await getListWithItems(skylightClient, skylightListId);
 
   logger.info('Syncing list pair', {
@@ -61,9 +66,6 @@ export async function syncListPair(
     anylistItemCount: anylistList.items.length,
     skylightItemCount: skylightItems.length,
   });
-
-  // Step 3: Push AnyList changes → Skylight (runs first so echoes are detectable)
-  await syncAnyListToSkylight(anylistList, skylightListId, skylightClient, state);
 
   // Step 4: Push Skylight changes → AnyList (skips echoes of what we just wrote)
   await syncSkylightToAnyList(skylightItems, skylightListId, pair, anylistList.identifier, anylistClient, state);
