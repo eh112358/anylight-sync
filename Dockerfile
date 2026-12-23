@@ -27,8 +27,8 @@ RUN npm ci --omit=dev \
 
 COPY --from=builder /app/dist ./dist
 
-# SQLite state, Skylight refresh token, and the liveness heartbeat live here.
-# Mount a volume at /data.
+# SQLite state, AnyList credentials, Skylight refresh token, and the liveness
+# heartbeat live here. Mount a volume at /data.
 RUN mkdir -p /data && chown appuser:appgroup /data
 
 USER appuser

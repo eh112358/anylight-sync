@@ -4,6 +4,7 @@
 .skylight-login-code
 skylight-tokens.json
 skylight-login-code
+anylist-credentials
 
 # Dependencies
 node_modules/

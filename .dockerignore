@@ -5,3 +5,8 @@ dist
 *.db
 *.md
 in-progress
+anylist-credentials
+.skylight-tokens.json
+.skylight-login-code
+skylight-tokens.json
+skylight-login-code
