@@ -29,7 +29,6 @@ import { chooseFrame } from './skylight/frames.js';
 import { StateStore } from './sync/state.js';
 import { reconcileOnStartup } from './sync/reconcile.js';
 import { syncListPair } from './sync/lists.js';
-import { syncMeals } from './sync/meals.js';
 import { loadDotEnv } from './utils/dotenv.js';
 import { logger } from './utils/logger.js';
 
@@ -136,14 +135,6 @@ async function main(): Promise<void> {
               error: error instanceof Error ? error.message : String(error),
             });
           }
-        }
-
-        try {
-          await syncMeals(anylistClient, skylightClient, state, config.timezone);
-        } catch (error) {
-          logger.error('Error syncing meal plan', {
-            error: error instanceof Error ? error.message : String(error),
-          });
         }
 
         touchHeartbeat(heartbeatPath);
