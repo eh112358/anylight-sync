@@ -23,10 +23,49 @@ const API_USER_AGENT = 'SkylightMobile (web)';
 const LOGIN_CODE_WAIT_MS = 15 * 60 * 1000;
 
 export class SkylightApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly retryAfterMs?: number
+  ) {
     super(message);
     this.name = 'SkylightApiError';
   }
+}
+
+const MAX_RETRY_AFTER_MS = 60_000;
+
+export function parseRetryAfterMs(header: string | null): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (!trimmed) return undefined;
+
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.min(seconds * 1000, MAX_RETRY_AFTER_MS);
+  }
+
+  const dateMs = Date.parse(trimmed);
+  if (Number.isNaN(dateMs)) return undefined;
+  return Math.min(Math.max(0, dateMs - Date.now()), MAX_RETRY_AFTER_MS);
+}
+
+function isRateLimited(error: unknown): boolean {
+  return error instanceof SkylightApiError && error.status === 429;
+}
+
+function isRetryableIdempotentError(error: unknown): boolean {
+  if (error instanceof SkylightApiError) {
+    return error.status === 429 || error.status >= 500;
+  }
+  return true;
+}
+
+function retryDelayMs(error: unknown, _attempt: number, backoffMs: number): number | undefined {
+  if (error instanceof SkylightApiError && error.retryAfterMs !== undefined) {
+    return error.retryAfterMs;
+  }
+  return backoffMs;
 }
 
 interface StoredTokens {
@@ -163,7 +202,8 @@ export class SkylightClient {
     if (!response.ok) {
       throw new SkylightApiError(
         `Skylight API error: ${response.status} ${options.method ?? 'GET'} ${url} — ${text.slice(0, 500)}`,
-        response.status
+        response.status,
+        parseRetryAfterMs(response.headers.get('retry-after'))
       );
     }
     if (!text) return undefined as T;
@@ -172,27 +212,48 @@ export class SkylightClient {
 
   get<T>(path: string, params?: Record<string, string>): Promise<T> {
     const fullPath = params ? `${path}?${new URLSearchParams(params)}` : path;
-    return withRetry(() => this.request<T>(fullPath, { method: 'GET' }), { operationName: `GET ${path}` });
+    return withRetry(() => this.request<T>(fullPath, { method: 'GET' }), {
+      operationName: `GET ${path}`,
+      shouldRetry: isRetryableIdempotentError,
+      retryDelayMs,
+    });
   }
 
   post<T>(path: string, body: unknown): Promise<T> {
+    // Creates are not idempotent. Retry only when Skylight rejected the
+    // request with 429, which means the item was not created.
     return withRetry(
       () => this.request<T>(path, { method: 'POST', body: JSON.stringify(body) }),
-      { operationName: `POST ${path}`, maxAttempts: 2 }
+      {
+        operationName: `POST ${path}`,
+        maxAttempts: 3,
+        shouldRetry: isRateLimited,
+        retryDelayMs,
+      }
     );
   }
 
   put<T>(path: string, body: unknown): Promise<T> {
     return withRetry(
       () => this.request<T>(path, { method: 'PUT', body: JSON.stringify(body) }),
-      { operationName: `PUT ${path}`, maxAttempts: 2 }
+      {
+        operationName: `PUT ${path}`,
+        maxAttempts: 2,
+        shouldRetry: isRetryableIdempotentError,
+        retryDelayMs,
+      }
     );
   }
 
   patch<T>(path: string, body: unknown): Promise<T> {
     return withRetry(
       () => this.request<T>(path, { method: 'PATCH', body: JSON.stringify(body) }),
-      { operationName: `PATCH ${path}`, maxAttempts: 2 }
+      {
+        operationName: `PATCH ${path}`,
+        maxAttempts: 2,
+        shouldRetry: isRetryableIdempotentError,
+        retryDelayMs,
+      }
     );
   }
 
@@ -202,7 +263,12 @@ export class SkylightClient {
         method: 'DELETE',
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       }),
-      { operationName: `DELETE ${path}`, maxAttempts: 2 }
+      {
+        operationName: `DELETE ${path}`,
+        maxAttempts: 2,
+        shouldRetry: isRetryableIdempotentError,
+        retryDelayMs,
+      }
     );
   }
 
