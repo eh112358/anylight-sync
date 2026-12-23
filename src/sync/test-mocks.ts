@@ -53,6 +53,7 @@ export class MockAnyListClient {
   added: Array<{ listName: string; name: string; quantity: string }> = [];
   updatedChecked: Array<{ listName: string; itemId: string; checked: boolean }> = [];
   updatedNames: Array<{ listName: string; itemId: string; name: string }> = [];
+  updatedQuantities: Array<{ listName: string; itemId: string; quantity: string }> = [];
   removed: Array<{ listName: string; itemId: string }> = [];
   private nextId = 1;
 
@@ -99,6 +100,14 @@ export class MockAnyListClient {
     if (!item) throw new Error(`AnyList item not found: "${itemId}"`);
     item.name = name;
     this.updatedNames.push({ listName, itemId, name });
+  }
+
+  async updateItemQuantity(listName: string, itemId: string, quantity: string): Promise<void> {
+    const list = this.getListByName(listName);
+    const item = list?.items.find((i) => i.identifier === itemId);
+    if (!item) throw new Error(`AnyList item not found: "${itemId}"`);
+    item.quantity = quantity;
+    this.updatedQuantities.push({ listName, itemId, quantity });
   }
 
   async removeItem(listName: string, itemId: string): Promise<void> {

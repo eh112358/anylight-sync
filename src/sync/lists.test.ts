@@ -3,7 +3,7 @@ import { afterEach, describe, it } from 'node:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { findOrCreateSkylightList, syncListPair } from './lists.js';
+import { buildSkylightLabel, findOrCreateSkylightList, syncListPair } from './lists.js';
 import { StateStore } from './state.js';
 import {
   makeAnyListItem,
@@ -240,6 +240,59 @@ describe('syncListPair', () => {
     assert.equal(s.getListItemByAnylistId('al-1')?.label, '2 lbs Ground Beef');
   });
 
+  it('does not double-prefix quantity after a Skylight label edit', async () => {
+    const s = openState();
+    s.upsertListItem({
+      anylistItemId: 'al-1',
+      skylightItemId: 'si-1',
+      anylistListId: 'alist',
+      skylightListId: 'slist',
+      label: '2 lbs Ground Beef',
+      status: 'pending',
+      syncedAt: Date.now() - 60_000,
+      lastWriteSource: 'anylist',
+    });
+
+    const anylist = new MockAnyListClient([
+      {
+        identifier: 'alist',
+        name: 'Grocery List',
+        items: [
+          makeAnyListItem({
+            identifier: 'al-1',
+            name: 'Ground Beef',
+            quantity: '2 lbs',
+          }),
+        ],
+      },
+    ]);
+    const skylight = new MockSkylightClient();
+    skylight.seedList(makeSkylightList('slist', 'Grocery List'), [
+      makeSkylightItem('si-1', '2 lbs Extra Lean Ground Beef'),
+    ]);
+
+    await syncListPair(PAIR, 'slist', anylist.asClient(), skylight.asClient(), s);
+
+    const afterEdit = anylist.getListByName('Grocery List')!.items[0]!;
+    assert.equal(afterEdit.name, '2 lbs Extra Lean Ground Beef');
+    assert.equal(afterEdit.quantity, '');
+    assert.equal(anylist.updatedNames.length, 1);
+    assert.equal(anylist.updatedQuantities.length, 1);
+    assert.equal(anylist.updatedQuantities[0]!.quantity, '');
+
+    const record = s.getListItemByAnylistId('al-1');
+    assert.ok(record);
+    s.upsertListItem({ ...record, syncedAt: Date.now() - 60_000 });
+
+    await syncListPair(PAIR, 'slist', anylist.asClient(), skylight.asClient(), s);
+
+    assert.equal(skylight.updatedItems.length, 0);
+    assert.equal(
+      (skylight.itemsByListId.get('slist') ?? [])[0]!.attributes.label,
+      '2 lbs Extra Lean Ground Beef'
+    );
+  });
+
   it('skips sync when AnyList list is missing', async () => {
     const s = openState();
     const anylist = new MockAnyListClient([]);
@@ -253,6 +306,29 @@ describe('syncListPair', () => {
     assert.equal(anylist.refreshCalls, 1);
     assert.equal(skylight.addedItems.length, 0);
     assert.equal(anylist.added.length, 0);
+  });
+});
+
+describe('buildSkylightLabel', () => {
+  it('prepends quantity unless the name already includes it', () => {
+    assert.equal(
+      buildSkylightLabel(makeAnyListItem({ identifier: 'a', name: 'Ground Beef', quantity: '2 lbs' })),
+      '2 lbs Ground Beef'
+    );
+    assert.equal(
+      buildSkylightLabel(
+        makeAnyListItem({
+          identifier: 'b',
+          name: '2 lbs Extra Lean Ground Beef',
+          quantity: '2 lbs',
+        })
+      ),
+      '2 lbs Extra Lean Ground Beef'
+    );
+    assert.equal(
+      buildSkylightLabel(makeAnyListItem({ identifier: 'c', name: 'Milk' })),
+      'Milk'
+    );
   });
 });
 

@@ -21,8 +21,15 @@ import type { StateStore } from './state.js';
 
 // Skylight has no quantity field, so we encode it in the label.
 // e.g., AnyList { name: "Ground Beef", quantity: "2 lbs" } → Skylight label: "2 lbs Ground Beef"
-function buildSkylightLabel(item: AnyListItem): string {
-  return item.quantity ? `${item.quantity} ${item.name}` : item.name;
+export function buildSkylightLabel(item: AnyListItem): string {
+  const quantity = item.quantity.trim();
+  if (!quantity) return item.name;
+  // A Skylight label edit is stored as the full AnyList name. If quantity was
+  // left in place, do not prepend it again.
+  if (item.name === quantity || item.name.startsWith(`${quantity} `)) {
+    return item.name;
+  }
+  return `${quantity} ${item.name}`;
 }
 
 function toStatus(checked: boolean): 'pending' | 'completed' {
@@ -248,6 +255,13 @@ async function syncSkylightToAnyList(
           pair.anylistName,
           stateRecord.anylistItemId,
           currentLabel
+        );
+        // Skylight labels already include quantity. Keep the structured
+        // AnyList quantity from being prepended again on the next poll.
+        await anylistClient.updateItemQuantity(
+          pair.anylistName,
+          stateRecord.anylistItemId,
+          ''
         );
       }
 

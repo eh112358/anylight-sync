@@ -15,7 +15,7 @@ import type { AnyListClient } from '../anylist/client.js';
 import type { ListSyncPair } from '../config.js';
 import type { SkylightClient } from '../skylight/client.js';
 import { addItem, deleteItem, getListWithItems, updateItem } from '../skylight/endpoints/lists.js';
-import { findOrCreateSkylightList } from './lists.js';
+import { buildSkylightLabel, findOrCreateSkylightList } from './lists.js';
 import { logger } from '../utils/logger.js';
 import type { StateStore } from './state.js';
 
@@ -77,9 +77,7 @@ export async function reconcileOnStartup(
 
     // --- Pass 1: For each AnyList item, align paired items or match/create ---
     for (const anylistItem of anylistList.items) {
-      const label = anylistItem.quantity
-        ? `${anylistItem.quantity} ${anylistItem.name}`
-        : anylistItem.name;
+      const label = buildSkylightLabel(anylistItem);
       const status = anylistItem.checked ? 'completed' : 'pending';
 
       const known = knownByAnylistId.get(anylistItem.identifier);
