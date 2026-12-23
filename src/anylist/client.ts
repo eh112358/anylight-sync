@@ -144,6 +144,20 @@ export class AnyListClient {
     logger.debug('Updated item name in AnyList', { itemId, name });
   }
 
+  async updateItemQuantity(
+    listName: string,
+    itemId: string,
+    quantity: string
+  ): Promise<void> {
+    this.assertConnected();
+
+    const rawItem = this.findRawItem(listName, itemId);
+    rawItem.quantity = quantity;
+    await rawItem.save();
+
+    logger.debug('Updated item quantity in AnyList', { itemId, quantity });
+  }
+
   async removeItem(listName: string, itemId: string): Promise<void> {
     this.assertConnected();
 
