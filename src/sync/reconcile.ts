@@ -87,8 +87,33 @@ export async function reconcileOnStartup(
         // Already paired — force label/status alignment (AnyList wins).
         // Previously we skipped these and left status drift until a later poll.
         const skylightItem = skylightById.get(known.skylightItemId);
-        const liveLabel = skylightItem?.attributes.label ?? known.label;
-        const liveStatus = skylightItem?.attributes.status ?? known.status;
+        if (!skylightItem) {
+          // Startup is AnyList-wins: a paired item that disappeared from
+          // Skylight while we were down is restored, not treated as a live
+          // Skylight delete. Leaving the dead pairing caused the first poll
+          // to drop it as an echo, then recreate and duplicate.
+          logger.info('Paired Skylight item is missing — recreating from AnyList', { label });
+          const created = await addItem(skylightClient, skylightListId, label);
+          if (status === 'completed') {
+            await updateItem(skylightClient, skylightListId, created.id, {
+              status: 'completed',
+            });
+          }
+          state.upsertListItem({
+            anylistItemId: anylistItem.identifier,
+            skylightItemId: created.id,
+            anylistListId: anylistList.identifier,
+            skylightListId,
+            label,
+            status,
+            syncedAt: Date.now(),
+            lastWriteSource: 'anylist',
+          });
+          continue;
+        }
+
+        const liveLabel = skylightItem.attributes.label;
+        const liveStatus = skylightItem.attributes.status;
         const labelChanged = liveLabel !== label || known.label !== label;
         const statusChanged = liveStatus !== status || known.status !== status;
 
