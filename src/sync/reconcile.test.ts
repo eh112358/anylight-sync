@@ -165,6 +165,41 @@ describe('reconcileOnStartup', () => {
     assert.equal(s.getAllListItems().length, 1);
   });
 
+  it('recreates a paired Skylight item that disappeared while the service was down', async () => {
+    const s = openState();
+    s.upsertListItem({
+      anylistItemId: 'al-1',
+      skylightItemId: 'si-gone',
+      anylistListId: 'alist',
+      skylightListId: 'slist',
+      label: 'Milk',
+      status: 'pending',
+      syncedAt: 1_000,
+      lastWriteSource: 'anylist',
+    });
+
+    const anylist = new MockAnyListClient([
+      {
+        identifier: 'alist',
+        name: 'Grocery List',
+        items: [makeAnyListItem({ identifier: 'al-1', name: 'Milk' })],
+      },
+    ]);
+    const skylight = new MockSkylightClient();
+    skylight.seedList(makeSkylightList('slist', 'Grocery List'), []);
+
+    await reconcileOnStartup(anylist.asClient(), skylight.asClient(), s, PAIRS);
+
+    assert.equal(skylight.addedItems.length, 1);
+    assert.equal(skylight.addedItems[0]!.label, 'Milk');
+    const record = s.getListItemByAnylistId('al-1');
+    assert.ok(record);
+    assert.notEqual(record.skylightItemId, 'si-gone');
+    assert.equal(record.label, 'Milk');
+    assert.equal(record.lastWriteSource, 'anylist');
+    assert.equal((skylight.itemsByListId.get('slist') ?? []).length, 1);
+  });
+
   it('creates the Skylight list when missing', async () => {
     const s = openState();
     const anylist = new MockAnyListClient([
