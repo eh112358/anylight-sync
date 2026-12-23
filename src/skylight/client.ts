@@ -41,6 +41,12 @@ export interface SkylightClientOptions {
   loginCodePath?: string;
   /** Used when the token file is empty. Skylight rotates this value on first use. */
   refreshToken?: string;
+  /** How long to wait for an emailed login code. Defaults to 15 minutes. */
+  loginCodeWaitMs?: number;
+  /** How often to re-read the login code file. Defaults to 5 seconds. */
+  loginCodePollMs?: number;
+  /** Called while waiting so a liveness heartbeat can stay fresh. */
+  onWaitingForLoginCode?: () => void;
 }
 
 export class SkylightClient {
@@ -208,9 +214,12 @@ export class SkylightClient {
       { file: file ?? '(no login code file configured)' }
     );
 
-    const deadline = Date.now() + LOGIN_CODE_WAIT_MS;
+    const waitMs = this.options.loginCodeWaitMs ?? LOGIN_CODE_WAIT_MS;
+    const pollMs = this.options.loginCodePollMs ?? 5_000;
+    const deadline = Date.now() + waitMs;
     let lastLog = Date.now();
     while (Date.now() < deadline) {
+      this.options.onWaitingForLoginCode?.();
       const code = await this.takeLoginCode();
       if (code) {
         try {
@@ -225,7 +234,7 @@ export class SkylightClient {
         logger.warn('Still waiting for the Skylight login code', { file });
         lastLog = Date.now();
       }
-      await new Promise((resolve) => setTimeout(resolve, 5_000));
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
     }
 
     throw new Error(

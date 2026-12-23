@@ -5,7 +5,8 @@
 #     --from-literal=ANYLIST_EMAIL='your@email.com' \
 #     --from-literal=ANYLIST_PASSWORD='yourpassword' \
 #     --from-literal=SKYLIGHT_EMAIL='your@email.com' \
-#     --from-literal=SKYLIGHT_PASSWORD='yourpassword' \
+#     --from-literal=SKYLIGHT_PASSWORD='yourpassword'
+# SKYLIGHT_FRAME_ID is optional when the account has one frame.
 #     --from-literal=SKYLIGHT_FRAME_ID='abc123'
 #
 # The secret is not defined in this file to avoid accidentally committing credentials.
@@ -78,6 +79,17 @@ spec:
               cpu: "200m"
               memory: "256Mi"
 
+          # Startup may wait up to 15 minutes for an emailed Skylight login code.
+          # The process writes /data/last-successful-poll at start and while waiting.
+          startupProbe:
+            exec:
+              command:
+                - node
+                - -e
+                - "const fs=require('fs');const p='/data/last-successful-poll';try{process.exit(Date.now()-fs.statSync(p).mtimeMs<5*60*1000?0:1)}catch{process.exit(1)}"
+            periodSeconds: 10
+            failureThreshold: 120
+
           # Heartbeat file written after reconcile and each successful poll cycle.
           # Fails if the sync loop has not completed in ~5 minutes (stuck / hung).
           livenessProbe:
@@ -86,7 +98,6 @@ spec:
                 - node
                 - -e
                 - "const fs=require('fs');const p='/data/last-successful-poll';try{process.exit(Date.now()-fs.statSync(p).mtimeMs<5*60*1000?0:1)}catch{process.exit(1)}"
-            initialDelaySeconds: 60
             periodSeconds: 60
             failureThreshold: 3
 
