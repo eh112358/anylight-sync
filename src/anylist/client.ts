@@ -9,7 +9,7 @@ const AnyList = require('anylist');
 
 import { logger } from '../utils/logger.js';
 import { userIdFromAccessToken } from './token.js';
-import type { AnyListItem, AnyListList, AnyListMealEvent } from './types.js';
+import type { AnyListItem, AnyListList } from './types.js';
 
 export class AnyListClient {
   // The underlying anylist package instance — untyped because the package
@@ -37,14 +37,14 @@ export class AnyListClient {
       ...(this.credentialsFile !== undefined ? { credentialsFile: this.credentialsFile } : {}),
     });
     await this.client.login();
-    // anylist 0.8.6 leaves uid unset, so meal and recipe writes omit userId
-    // and do not persist. The access token's sub claim is that id. List loads
-    // copy uid onto each item, so this has to happen before getLists().
+    // anylist 0.8.6 leaves uid unset, so writes omit userId and do not persist.
+    // The access token's sub claim is that id. List loads copy uid onto each
+    // item, so this has to happen before getLists().
     const userId = userIdFromAccessToken(this.client.accessToken);
     if (userId) {
       this.client.uid = userId;
     } else {
-      logger.warn('AnyList access token had no subject claim. Meal writes may not persist.');
+      logger.warn('AnyList access token had no subject claim. List writes may not persist.');
     }
     await this.client.getLists();
     this.connected = true;
@@ -92,13 +92,6 @@ export class AnyListClient {
     const raw = this.client.getListByName(name);
     if (!raw) return null;
     return normalizeList(raw);
-  }
-
-  async getMealEvents(): Promise<AnyListMealEvent[]> {
-    this.assertConnected();
-    const rawEvents = await this.client.getMealPlanningCalendarEvents();
-    const events: unknown[] = rawEvents ?? [];
-    return events.map(normalizeMealEvent);
   }
 
   // --- Writing data ---
@@ -165,33 +158,6 @@ export class AnyListClient {
     logger.debug('Removed item from AnyList', { itemId });
   }
 
-  async addMealEvent(title: string, date: Date): Promise<AnyListMealEvent> {
-    this.assertConnected();
-
-    // createEvent is async: it loads the calendar id before returning the event.
-    const event = await this.client.createEvent({ title, date });
-    await event.save();
-
-    logger.debug('Added meal event to AnyList', { title, date });
-    return normalizeMealEvent(event);
-  }
-
-  async removeMealEvent(eventId: string): Promise<void> {
-    this.assertConnected();
-
-    // The package requires us to find the raw event object and delete it
-    const events = await this.client.getMealPlanningCalendarEvents();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const event = events?.find((e: any) => e.identifier === eventId);
-    if (!event) {
-      logger.warn('Meal event not found for removal — may have already been deleted', { eventId });
-      return;
-    }
-    await event.delete();
-
-    logger.debug('Removed meal event from AnyList', { eventId });
-  }
-
   // --- Internals ---
 
   private assertConnected(): void {
@@ -237,21 +203,5 @@ function normalizeList(raw: any): AnyListList {
     identifier: raw.identifier ?? '',
     name: raw.name ?? '',
     items: items.map(normalizeItem),
-  };
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function normalizeMealEvent(raw: any): AnyListMealEvent {
-  // AnyList meal events can store the meal name in different places depending on
-  // how the event was created:
-  //   - raw.title: set when the user types a freeform meal name
-  //   - raw.recipe?.name: set when the event is linked to a recipe from the recipe box
-  //   - raw.details: occasionally used as a fallback label
-  const title = raw.title || raw.recipe?.name || raw.details || '';
-
-  return {
-    identifier: raw.identifier ?? '',
-    title,
-    date: raw.date instanceof Date ? raw.date : new Date(raw.date),
   };
 }

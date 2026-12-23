@@ -1,16 +1,18 @@
 # AnyList ↔ Skylight Sync Service
 
-A self-hosted service that keeps your AnyList shopping lists and meal plan calendar in sync with your Skylight display frame.
+A self-hosted service that keeps your AnyList shopping lists in sync with your Skylight grocery lists.
 
 ## What it does
 
 - **Shopping lists:** Any item you add, check off, or remove in AnyList appears on your Skylight within seconds. Changes made on the Skylight side sync back to AnyList on the next poll cycle (every 60 seconds by default).
-- **Meal planning:** Meals you schedule in AnyList appear on your Skylight calendar. The service syncs a 30-day rolling window (30 days before and after today).
-- **Crash recovery:** If the service restarts, it reconciles both platforms on startup using AnyList as the source of truth.
+- **AnyList wins:** If both sides change the same item, the AnyList version is the source of truth. On startup, unmatched Skylight-only items are deleted.
+- **Crash recovery:** If the service restarts, it reconciles both platforms using AnyList as the source of truth.
+
+Meal planning sync is out of scope.
 
 ## Requirements
 
-- A Skylight frame (shopping list sync works on all plans; meal plan sync requires **Skylight Plus**)
+- A Skylight frame
 - An AnyList account
 - Docker (for local testing) or a Kubernetes cluster (for deployment)
 - Your Skylight **Frame ID** (see below)
@@ -125,7 +127,7 @@ kubectl create secret generic anylist-skylight-sync-secrets \
 
 Open `k8s/deployment.yaml` and update:
 - `LIST_SYNC_PAIRS` — the list names you want to sync
-- `TIMEZONE` — your local timezone (e.g. `America/Chicago`)
+- `TIMEZONE` — your local timezone (default `America/Chicago`)
 - `image:` — point to your actual image location
 
 ### Step 4: Apply
@@ -156,7 +158,7 @@ Each pair is `AnyList list name=Skylight list name`. The names on each side don'
 ```
 AnyList (real-time WebSocket)
     │
-    ▼  (change detected within ~2 seconds)
+    ▼  (change detected → immediate poll; also refreshLists() every cycle)
 Sync service diffs against SQLite state
     │
     ▼
@@ -165,7 +167,7 @@ Skylight updated via API
 
 Skylight (polled every 60 seconds)
     │
-    ▼  (change detected within ~60 seconds)
+    ▼  (change detected within ~60 seconds; echoes of our own writes skipped)
 Sync service diffs against SQLite state
     │
     ▼
@@ -185,13 +187,12 @@ AnyList updated via API
 | `SKYLIGHT_FRAME_ID` | Only when the account has more than one frame | (the only frame) | Frame id from `npm run list-frames` or the startup log |
 | `LIST_SYNC_PAIRS` | Yes | — | Comma-separated list pairs (see above) |
 | `SYNC_INTERVAL_MS` | No | `60000` | How often to poll Skylight (minimum 10000ms) |
-| `TIMEZONE` | No | `America/Chicago` | IANA timezone used to decide "today" for meal sync |
+| `TIMEZONE` | No | `America/Chicago` | Your local timezone (logged at startup) |
 | `LOG_LEVEL` | No | `info` | `debug`, `info`, `warn`, or `error` |
 | `STATE_DB_PATH` | No | `/data/sync-state.db` | Where the SQLite state file lives |
 
 ## Known limitations
 
 - **Skylight has no quantity field.** If you add "2 lbs Ground Beef" in AnyList, it appears as "2 lbs Ground Beef" as a single label in Skylight (quantity is prepended to the name).
-- **Meal sync requires Skylight Plus.** If you don't have Plus, meal sync will log a warning and skip silently — list sync still works.
 - **Both APIs are unofficial.** Either platform could change their backend without notice and break the sync. Check the logs if something stops working.
 - **Only one service instance should run at a time.** Running two copies simultaneously will cause duplicate items and sync conflicts.

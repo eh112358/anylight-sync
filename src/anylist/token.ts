@@ -1,7 +1,7 @@
 // Reads the account id from an AnyList access token.
 //
-// anylist 0.8.6 sends `userId` on every list and meal write, but never sets
-// `uid` itself. Recipe and meal writes then fail to persist. The token is a
+// anylist 0.8.6 sends `userId` on every list write, but never sets
+// `uid` itself. Those writes then fail to persist. The token is a
 // JWT whose `sub` claim is that id. We do not verify the signature: the token
 // came from AnyList's own login response.
 

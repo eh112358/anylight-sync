@@ -1,7 +1,7 @@
 {
   "name": "anylist-skylight-sync",
   "version": "1.0.0",
-  "description": "Sync service between AnyList shopping/meal lists and Skylight display",
+  "description": "Sync service between AnyList shopping lists and Skylight grocery lists",
   "main": "dist/index.js",
   "scripts": {
     "dev": "tsx watch src/index.ts",
