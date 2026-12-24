@@ -262,7 +262,7 @@ The live client uses flat (non-JSON:API) bodies for item create/update.
 
 When a change is applied FROM AnyList TO Skylight, record the resulting state in SQLite with a `syncedAt` timestamp and `last_write_source = 'anylist'`. If a Skylight poll detects a "change" within 10 seconds of a write we just made, treat it as an echo and skip it (`ECHO_WINDOW_MS`).
 
-On startup reconcile: unmatched Skylight-only items are deleted; items are matched by label when possible to avoid duplicates.
+On startup reconcile: items are matched by label when possible to avoid duplicates. Unmatched Skylight-only items are copied onto AnyList, matching live poll behavior. If AnyList deleted a previously paired item while the service was down, that delete wins and the leftover Skylight item is removed.
 
 ### State Store (SQLite schema)
 
