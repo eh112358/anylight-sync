@@ -52,8 +52,10 @@ async function main(): Promise<void> {
   const dataDir = path.dirname(config.stateDbPath);
   const heartbeatPath = path.join(dataDir, HEARTBEAT_FILENAME);
 
-  // Write the heartbeat before login. Kubernetes liveness starts after 60s,
-  // and a first login can wait up to 15 minutes for an emailed code.
+  // Write the heartbeat before login. The Kubernetes startupProbe
+  // (periodSeconds 10, failureThreshold 120) checks this file while a
+  // first login can wait up to 15 minutes for an emailed code. Liveness
+  // has no initialDelaySeconds and starts after the startup probe succeeds.
   touchHeartbeat(heartbeatPath);
 
   // --- Initialize state database ---
