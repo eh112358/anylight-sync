@@ -28,7 +28,7 @@ import { SkylightClient, describeFrames } from './skylight/client.js';
 import { chooseFrame } from './skylight/frames.js';
 import { StateStore } from './sync/state.js';
 import { reconcileOnStartup } from './sync/reconcile.js';
-import { syncListPair } from './sync/lists.js';
+import { PollLoop, pollCycleSucceeded, syncConfiguredPairs } from './sync/poll.js';
 import { loadDotEnv } from './utils/dotenv.js';
 import { logger } from './utils/logger.js';
 
@@ -107,52 +107,27 @@ async function main(): Promise<void> {
   // Guard flag prevents overlapping poll cycles. If a trigger arrives while a
   // cycle is running, schedule one trailing poll so rapid AnyList changes are
   // not stuck until the next interval.
-  let pollRunning = false;
-  let pollPending = false;
+  const pollLoop = new PollLoop(async () => {
+    logger.info('Running poll cycle');
+    const result = await syncConfiguredPairs(
+      config.listSyncPairs,
+      skylightListIds,
+      anylistClient,
+      skylightClient,
+      state
+    );
+    if (pollCycleSucceeded(result)) {
+      touchHeartbeat(heartbeatPath);
+    } else {
+      logger.warn('Skipping liveness heartbeat because a list pair failed', {
+        attempted: result.attempted,
+        failed: result.failed,
+      });
+    }
+  });
 
   async function runPollCycle(): Promise<void> {
-    if (pollRunning) {
-      pollPending = true;
-      logger.debug('Poll cycle already running — scheduling trailing poll');
-      return;
-    }
-    pollRunning = true;
-
-    try {
-      do {
-        pollPending = false;
-        logger.info('Running poll cycle');
-
-        for (const pair of config.listSyncPairs) {
-          const skylightListId = skylightListIds.get(pair.anylistName);
-          if (!skylightListId) {
-            logger.warn('No Skylight list ID for pair — skipping', {
-              anylistList: pair.anylistName,
-            });
-            continue;
-          }
-
-          try {
-            await syncListPair(pair, skylightListId, anylistClient, skylightClient, state);
-          } catch (error) {
-            logger.error('Error syncing list pair', {
-              anylistList: pair.anylistName,
-              error: error instanceof Error ? error.message : String(error),
-            });
-          }
-        }
-
-        touchHeartbeat(heartbeatPath);
-      } while (pollPending);
-    } finally {
-      pollRunning = false;
-    }
-
-    // Cover the race where a trigger arrived after the last while-check but
-    // before pollRunning was cleared.
-    if (pollPending) {
-      await runPollCycle();
-    }
+    await pollLoop.trigger();
   }
 
   // --- AnyList WebSocket listener ---
