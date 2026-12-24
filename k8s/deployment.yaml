@@ -6,7 +6,7 @@
 #     --from-literal=ANYLIST_PASSWORD='yourpassword' \
 #     --from-literal=SKYLIGHT_EMAIL='your@email.com' \
 #     --from-literal=SKYLIGHT_PASSWORD='yourpassword'
-# SKYLIGHT_FRAME_ID is optional when the account has one frame.
+# Add SKYLIGHT_FRAME_ID only when the account has more than one frame:
 #     --from-literal=SKYLIGHT_FRAME_ID='abc123'
 #
 # The secret is not defined in this file to avoid accidentally committing credentials.
@@ -56,6 +56,8 @@ spec:
             - name: LIST_SYNC_PAIRS
               value: "Grocery List=Grocery List"
             - name: TIMEZONE
+              value: "America/Chicago"
+            - name: TZ
               value: "America/Chicago"
             - name: LOG_LEVEL
               value: "info"

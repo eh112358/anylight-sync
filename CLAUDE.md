@@ -82,15 +82,17 @@ SKYLIGHT_EMAIL=your@email.com
 SKYLIGHT_PASSWORD=yourpassword
 SKYLIGHT_FRAME_ID=            # Optional when the account has one frame
 # SKYLIGHT_REFRESH_TOKEN=     # Optional; rotated and stored on the data volume
+# SKYLIGHT_LOGIN_CODE=        # Optional 6-digit code from a login email; consumed once
 
 # Sync config
 LIST_SYNC_PAIRS=Grocery List=Grocery List   # Comma-separated: AnyList Name=Skylight Name
 SYNC_INTERVAL_MS=60000                      # How often to poll Skylight (default: 60s, min 10s)
-TIMEZONE=America/Chicago
+TIMEZONE=America/Chicago          # Validated and logged at startup; list sync does not use it for dates
+# TZ=America/Chicago              # Container clock; Compose sets this from TIMEZONE
 
 # Optional
 LOG_LEVEL=info                    # debug | info | warn | error
-STATE_DB_PATH=/data/sync-state.db # SQLite file path (mount as volume)
+STATE_DB_PATH=/data/sync-state.db # SQLite file path (mount as volume). AnyList writes anylist-credentials beside it.
 ```
 
 ---
@@ -277,7 +279,7 @@ CREATE TABLE list_item_map (
   label TEXT NOT NULL,
   status TEXT NOT NULL,          -- 'pending' | 'completed'
   synced_at INTEGER NOT NULL,    -- Unix ms
-  last_write_source TEXT         -- 'anylist' | 'skylight'
+  last_write_source TEXT NOT NULL -- 'anylist' | 'skylight'
 );
 ```
 
@@ -323,11 +325,11 @@ See `src/skylight/auth.ts` and `src/skylight/client.ts` for OAuth login, Bearer 
 
 ### Dockerfile
 
-Multi-stage `node:20-alpine` build with `python3`/`make`/`g++` for `better-sqlite3`; runtime runs as non-root; SQLite and Skylight tokens on `/data`.
+Multi-stage `node:20-alpine` build with `python3`/`make`/`g++` for `better-sqlite3`; runtime runs as non-root; SQLite, AnyList credentials, and Skylight tokens on `/data`.
 
 ### Docker Compose (QNAP NAS)
 
-`docker-compose.yml` loads `.env`, mounts `sync-data` at `/data`, sets `TZ`/`TIMEZONE` (default `America/Chicago`), and restarts unless stopped.
+`docker-compose.yml` loads `.env`, mounts `sync-data` at `/data`, sets `TZ` and `TIMEZONE` from `.env` (default `America/Chicago`), and restarts unless stopped. `TIMEZONE` is validated and logged at startup. `TZ` sets the container clock. `k8s/deployment.yaml` sets both to `America/Chicago`.
 
 ### k8s Deployment sketch
 
@@ -352,7 +354,7 @@ spec:
       volumes:
         - name: data
           persistentVolumeClaim:
-            claimName: sync-data-pvc
+            claimName: anylist-skylight-sync-data
 ```
 
 SQLite DB file should live on a volume mounted at `/data` so state survives restarts. Only one replica — dual instances will conflict.

@@ -9,7 +9,7 @@ RUN apk add --no-cache python3 make g++
 COPY package.json package-lock.json ./
 RUN npm ci
 
-COPY tsconfig.json ./
+COPY tsconfig.json tsconfig.build.json ./
 COPY src/ ./src/
 RUN npm run build
 
@@ -27,8 +27,8 @@ RUN npm ci --omit=dev \
 
 COPY --from=builder /app/dist ./dist
 
-# SQLite state, Skylight refresh token, and the liveness heartbeat live here.
-# Mount a volume at /data.
+# SQLite state, AnyList credentials, Skylight refresh token, and the liveness
+# heartbeat live here. Mount a volume at /data.
 RUN mkdir -p /data && chown appuser:appgroup /data
 
 USER appuser

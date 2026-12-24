@@ -15,7 +15,7 @@ Meal planning sync is out of scope.
 - A Skylight frame
 - An AnyList account
 - Docker (for local testing) or a Kubernetes cluster (for deployment)
-- Your Skylight **Frame ID** (see below)
+- Your Skylight **Frame ID** only when the account has more than one frame (see below)
 
 ## Finding Your Skylight Frame ID
 
@@ -108,7 +108,7 @@ Replace `123456` with the code from the email. The service picks the file up wit
 
 ### Step 1: Build and push the image
 
-Build the Docker image and push it to wherever your Kubernetes cluster pulls images from (e.g., a local registry on your Synology NAS, or Docker Hub).
+Build the Docker image and push it to wherever your Kubernetes cluster pulls images from (e.g., a local registry on a QNAP NAS, or Docker Hub).
 
 ### Step 2: Create the credentials secret
 
@@ -119,16 +119,17 @@ kubectl create secret generic anylist-skylight-sync-secrets \
   --from-literal=ANYLIST_EMAIL='your@email.com' \
   --from-literal=ANYLIST_PASSWORD='yourpassword' \
   --from-literal=SKYLIGHT_EMAIL='your@email.com' \
-  --from-literal=SKYLIGHT_PASSWORD='yourpassword' \
-  --from-literal=SKYLIGHT_FRAME_ID='your-frame-id'
+  --from-literal=SKYLIGHT_PASSWORD='yourpassword'
 ```
+
+If the account has more than one frame, add `--from-literal=SKYLIGHT_FRAME_ID='your-frame-id'` to that command.
 
 ### Step 3: Edit the deployment
 
 Open `k8s/deployment.yaml` and update:
 - `LIST_SYNC_PAIRS` — the list names you want to sync
-- `TIMEZONE` — your local timezone (default `America/Chicago`)
-- `image:` — point to your actual image location
+- `TIMEZONE` and `TZ` — keep both at `America/Chicago`. `TIMEZONE` is validated and logged at startup. `TZ` sets the container clock.
+- `image:` — point to your actual image location. `imagePullPolicy: IfNotPresent` keeps a local `:latest` image, so retag or bump the name when you rebuild.
 
 ### Step 4: Apply
 
@@ -187,9 +188,12 @@ AnyList updated via API
 | `SKYLIGHT_FRAME_ID` | Only when the account has more than one frame | (the only frame) | Frame id from `npm run list-frames` or the startup log |
 | `LIST_SYNC_PAIRS` | Yes | — | Comma-separated list pairs (see above) |
 | `SYNC_INTERVAL_MS` | No | `60000` | How often to poll Skylight (minimum 10000ms) |
-| `TIMEZONE` | No | `America/Chicago` | Your local timezone (logged at startup) |
-| `LOG_LEVEL` | No | `info` | `debug`, `info`, `warn`, or `error` |
-| `STATE_DB_PATH` | No | `/data/sync-state.db` | Where the SQLite state file lives |
+| `TIMEZONE` | No | `America/Chicago` | IANA timezone validated and logged at startup. List sync does not use it for item dates. |
+| `TZ` | No | (unset) | Container clock. Compose sets this from `TIMEZONE`. Kubernetes should set it too. |
+| `LOG_LEVEL` | No | `info` | `debug`, `info`, `warn`, or `error`. The logger reads this on each call. An unknown value is treated as `info`. |
+| `STATE_DB_PATH` | No | `/data/sync-state.db` | Where the SQLite state file lives. The AnyList credential cache is written next to this file as `anylist-credentials`. |
+| `SKYLIGHT_REFRESH_TOKEN` | No | — | Optional. Rotated on use and then stored on the data volume. |
+| `SKYLIGHT_LOGIN_CODE` | No | — | Optional 6-digit code from a Skylight login email. Consumed once. Prefer writing the code to `/data/skylight-login-code` while the process is running. |
 
 ## Known limitations
 

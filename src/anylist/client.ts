@@ -4,7 +4,6 @@
 
 // The anylist package uses CommonJS with no TypeScript types, so we import it
 // with require and tell TypeScript to treat it as 'any'.
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const AnyList = require('anylist');
 
 import { logger } from '../utils/logger.js';
@@ -14,7 +13,6 @@ import type { AnyListItem, AnyListList } from './types.js';
 export class AnyListClient {
   // The underlying anylist package instance — untyped because the package
   // doesn't ship TypeScript definitions
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private client: any;
   private connected = false;
 
@@ -180,13 +178,11 @@ export class AnyListClient {
     }
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private findRawItem(listName: string, itemId: string): any {
     const list = this.client.getListByName(listName);
     if (!list) {
       throw new Error(`AnyList list not found: "${listName}"`);
     }
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const item = list.items?.find((i: any) => i.identifier === itemId);
     if (!item) {
       throw new Error(`AnyList item not found: "${itemId}" in list "${listName}"`);
@@ -198,7 +194,6 @@ export class AnyListClient {
 // --- Normalization helpers ---
 // Convert the raw untyped objects from the anylist package into our clean types.
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function normalizeItem(raw: any): AnyListItem {
   return {
     identifier: raw.identifier ?? '',
@@ -210,7 +205,6 @@ function normalizeItem(raw: any): AnyListItem {
   };
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function normalizeList(raw: any): AnyListList {
   const items: unknown[] = raw.items ?? [];
   return {
