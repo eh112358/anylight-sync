@@ -67,13 +67,17 @@ export async function reconcileOnStartup(
         .map((r) => r.skylightItemId)
     );
 
-    // Build a label → Skylight item map for items not yet tracked in state.
-    // Used to match AnyList items to existing Skylight items by label.
-    const unknownSkylightByLabel = new Map(
-      skylightItems
-        .filter((i) => !knownSkylightIds.has(i.id))
-        .map((i) => [i.attributes.label.toLowerCase().trim(), i])
-    );
+    // Build a label → Skylight items map for items not yet tracked in state.
+    // Duplicate labels must stay as a list: a Map keyed only by label dropped
+    // the extra id, so it was neither paired nor deleted.
+    const unknownSkylightByLabel = new Map<string, typeof skylightItems>();
+    for (const item of skylightItems) {
+      if (knownSkylightIds.has(item.id)) continue;
+      const key = item.attributes.label.toLowerCase().trim();
+      const bucket = unknownSkylightByLabel.get(key);
+      if (bucket) bucket.push(item);
+      else unknownSkylightByLabel.set(key, [item]);
+    }
 
     // --- Pass 1: For each AnyList item, align paired items or match/create ---
     for (const anylistItem of anylistList.items) {
@@ -140,7 +144,12 @@ export async function reconcileOnStartup(
         continue;
       }
 
-      const matchedSkylightItem = unknownSkylightByLabel.get(label.toLowerCase().trim());
+      const labelKey = label.toLowerCase().trim();
+      const unmatchedWithLabel = unknownSkylightByLabel.get(labelKey);
+      const matchedSkylightItem = unmatchedWithLabel?.shift();
+      if (unmatchedWithLabel && unmatchedWithLabel.length === 0) {
+        unknownSkylightByLabel.delete(labelKey);
+      }
 
       if (matchedSkylightItem) {
         // Same item already exists on both sides — record the pairing, don't duplicate it.
@@ -171,7 +180,6 @@ export async function reconcileOnStartup(
           syncedAt: Date.now(),
           lastWriteSource: 'anylist',
         });
-        unknownSkylightByLabel.delete(label.toLowerCase().trim());
       } else {
         // Item only exists in AnyList — create it in Skylight
         logger.info('Item in AnyList but not Skylight — creating in Skylight', { label });
@@ -197,17 +205,19 @@ export async function reconcileOnStartup(
     // --- Pass 2: Remove Skylight items with no AnyList counterpart ---
     // Anything still in unknownSkylightByLabel was not matched to an AnyList item.
     // Since AnyList is the source of truth, remove them from Skylight.
-    for (const [, skylightItem] of unknownSkylightByLabel) {
-      logger.info('Item in Skylight but not AnyList — removing from Skylight', {
-        label: skylightItem.attributes.label,
-      });
-      try {
-        await deleteItem(skylightClient, skylightListId, skylightItem.id);
-      } catch (error) {
-        logger.warn('Could not delete unmatched Skylight item (may already be gone)', {
-          skylightItemId: skylightItem.id,
-          error: error instanceof Error ? error.message : String(error),
+    for (const unmatchedItems of unknownSkylightByLabel.values()) {
+      for (const skylightItem of unmatchedItems) {
+        logger.info('Item in Skylight but not AnyList — removing from Skylight', {
+          label: skylightItem.attributes.label,
         });
+        try {
+          await deleteItem(skylightClient, skylightListId, skylightItem.id);
+        } catch (error) {
+          logger.warn('Could not delete unmatched Skylight item (may already be gone)', {
+            skylightItemId: skylightItem.id,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
       }
     }
 

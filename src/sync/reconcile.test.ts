@@ -200,6 +200,60 @@ describe('reconcileOnStartup', () => {
     assert.equal((skylight.itemsByListId.get('slist') ?? []).length, 1);
   });
 
+  it('deletes extra Skylight items that share a label with an AnyList item', async () => {
+    const s = openState();
+    const anylist = new MockAnyListClient([
+      {
+        identifier: 'alist',
+        name: 'Grocery List',
+        items: [makeAnyListItem({ identifier: 'al-1', name: 'Milk' })],
+      },
+    ]);
+    const skylight = new MockSkylightClient();
+    skylight.seedList(makeSkylightList('slist', 'Grocery List'), [
+      makeSkylightItem('si-1', 'Milk'),
+      makeSkylightItem('si-2', 'Milk'),
+    ]);
+
+    await reconcileOnStartup(anylist.asClient(), skylight.asClient(), s, PAIRS);
+
+    assert.equal(skylight.addedItems.length, 0);
+    assert.equal(skylight.deletedItems.length, 1);
+    const remaining = skylight.itemsByListId.get('slist') ?? [];
+    assert.equal(remaining.length, 1);
+    const record = s.getListItemByAnylistId('al-1');
+    assert.ok(record);
+    assert.equal(record.skylightItemId, remaining[0]!.id);
+    assert.equal(s.getAllListItems().length, 1);
+  });
+
+  it('pairs two AnyList items that share a label with two Skylight items', async () => {
+    const s = openState();
+    const anylist = new MockAnyListClient([
+      {
+        identifier: 'alist',
+        name: 'Grocery List',
+        items: [
+          makeAnyListItem({ identifier: 'al-1', name: 'Milk' }),
+          makeAnyListItem({ identifier: 'al-2', name: 'Milk' }),
+        ],
+      },
+    ]);
+    const skylight = new MockSkylightClient();
+    skylight.seedList(makeSkylightList('slist', 'Grocery List'), [
+      makeSkylightItem('si-1', 'Milk'),
+      makeSkylightItem('si-2', 'Milk'),
+    ]);
+
+    await reconcileOnStartup(anylist.asClient(), skylight.asClient(), s, PAIRS);
+
+    assert.equal(skylight.addedItems.length, 0);
+    assert.equal(skylight.deletedItems.length, 0);
+    assert.equal(s.getAllListItems().length, 2);
+    const pairedIds = new Set(s.getAllListItems().map((record) => record.skylightItemId));
+    assert.deepEqual([...pairedIds].sort(), ['si-1', 'si-2']);
+  });
+
   it('creates the Skylight list when missing', async () => {
     const s = openState();
     const anylist = new MockAnyListClient([
