@@ -52,6 +52,10 @@ async function main(): Promise<void> {
   const dataDir = path.dirname(config.stateDbPath);
   const heartbeatPath = path.join(dataDir, HEARTBEAT_FILENAME);
 
+  // Write the heartbeat before login. Kubernetes liveness starts after 60s,
+  // and a first login can wait up to 15 minutes for an emailed code.
+  touchHeartbeat(heartbeatPath);
+
   // --- Initialize state database ---
   const state = new StateStore(config.stateDbPath);
 
@@ -71,6 +75,7 @@ async function main(): Promise<void> {
     {
       tokenPath: path.join(dataDir, 'skylight-tokens.json'),
       loginCodePath: path.join(dataDir, 'skylight-login-code'),
+      onWaitingForLoginCode: () => touchHeartbeat(heartbeatPath),
     }
   );
   await skylightClient.login();
